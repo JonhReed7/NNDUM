@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 class TeamMember(Base):
     __tablename__ = 'team_members'
-    team_id: Mapped[str] = mapped_column(ForeignKey('teams.id'), nullable=False)
+    team_id: Mapped[str] = mapped_column(ForeignKey('teams.id', ondelete="CASCADE"), nullable=False)
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), nullable=False)
     role: Mapped[str]
     git_email: Mapped[str]

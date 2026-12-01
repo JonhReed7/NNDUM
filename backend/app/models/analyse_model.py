@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import String, DateTime, Enum, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import relationship
 
 from app.db.base import Base
 
@@ -24,6 +25,9 @@ class Analyse(Base):
         String, primary_key=True, default=lambda: str(uuid4())
     )
     user_id: Mapped[str | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    project_id: Mapped[str | None] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=True, index=True
+    )
     repo_url: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[AnalysisStatus] = mapped_column(
         Enum(AnalysisStatus), default=AnalysisStatus.PENDING, nullable=False
@@ -36,3 +40,4 @@ class Analyse(Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    project = relationship("Project", back_populates="analyses")

@@ -7,6 +7,7 @@ from app.schemas.metrics_schemas import AnalysisResult
 
 class AnalysisCreate(BaseModel):
     repo_url: HttpUrl
+    project_id: str | None = None
 
 
 class AnalysisResponse(BaseModel):

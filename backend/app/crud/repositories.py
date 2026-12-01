@@ -6,6 +6,8 @@ from app.core.dependencies import get_current_user
 from app.db.session import get_db
 from app.models.analyse_model import Analyse
 from app.models.user_model import User
+from app.models.project_model import Project
+from app.models.team_model import Team
 from app.repositories.analysis_repository import AnalysisRepository
 from app.schemas.analysis_schemas import AnalysisResponse, AnalysisCreate
 
@@ -30,23 +32,39 @@ async def start_repository_analysis(
     if current_user:
         github_token = current_user.github_access_token
 
-    # РЎРѕР·РґР°РµРј Р·Р°РїРёСЃСЊ РІ Р‘Р” СЃРѕ СЃС‚Р°С‚СѓСЃРѕРј PENDING
+    if payload.project_id:
+        project = await db.get(Project, payload.project_id)
+        if project is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+        team = await db.get(Team, project.team_id)
+        if team.owner_id != current_user.id:
+            from app.models.team_member_model import TeamMember
+            from sqlalchemy import select
+
+            membership = await db.scalar(
+                select(TeamMember.id).where(
+                    TeamMember.team_id == team.id,
+                    TeamMember.user_id == current_user.id,
+                )
+            )
+            if membership is None:
+                raise HTTPException(status.HTTP_404_NOT_FOUND, "Project not found")
+
     new_analysis = Analyse(
         repo_url=str(payload.repo_url),
         user_id=current_user.id,
+        project_id=payload.project_id,
     )
     db.add(new_analysis)
     await db.commit()
     await db.refresh(new_analysis)
 
-    # РЎС‚Р°РІРёРј С‚СЏР¶РµР»СѓСЋ Р·Р°РґР°С‡Сѓ РІ С„РѕРЅ
     background_tasks.add_task(
         run_repository_analysis,
         analysis_id=new_analysis.id,
         github_token=github_token,
     )
 
-    # РњРіРЅРѕРІРµРЅРЅРѕ РІРѕР·РІСЂР°С‰Р°РµРј 202 Accepted Рё ID Р·Р°РґР°С‡Рё
     return new_analysis
 
 

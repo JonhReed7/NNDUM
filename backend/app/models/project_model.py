@@ -11,10 +11,11 @@ from app.db.base import Base
 if TYPE_CHECKING:
     from app.models.sprint_model import Sprint
     from app.models.team_model import Team
+    from app.models.analyse_model import Analyse
 
 class Project(Base):
     __tablename__ = 'projects'
-    team_id: Mapped[str] = mapped_column(ForeignKey('teams.id'), nullable=False)
+    team_id: Mapped[str] = mapped_column(ForeignKey('teams.id', ondelete="CASCADE"), nullable=False)
     name: Mapped[str] = mapped_column(nullable=False)
     repo_url: Mapped[str] = mapped_column(nullable=False)
     branch: Mapped[str] = mapped_column(default="main")
@@ -26,6 +27,11 @@ class Project(Base):
     )
 
     team: Mapped["Team"] = relationship(back_populates="projects")
-    sprints: Mapped[List["Sprint"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    sprints: Mapped[List["Sprint"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
+    analyses: Mapped[List["Analyse"]] = relationship(
+        back_populates="project", cascade="all, delete-orphan"
+    )
 
 

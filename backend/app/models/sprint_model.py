@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 class Sprint(Base):
     __tablename__ = 'sprints'
-    project_id: Mapped[str] = mapped_column(ForeignKey('projects.id'), nullable=False)
+    project_id: Mapped[str] = mapped_column(ForeignKey('projects.id', ondelete="CASCADE"), nullable=False)
     name: Mapped[str]
     start_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     end_date: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

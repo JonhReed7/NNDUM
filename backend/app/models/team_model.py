@@ -25,5 +25,9 @@ class Team(Base):
     )
 
     owner: Mapped["User"] = relationship(back_populates="owned_teams")
-    members: Mapped[List["TeamMember"]] = relationship(back_populates="team")
-    projects: Mapped[List["Project"]] = relationship(back_populates="team")
+    members: Mapped[List["TeamMember"]] = relationship(
+        back_populates="team", cascade="all, delete-orphan", passive_deletes=True
+    )
+    projects: Mapped[List["Project"]] = relationship(
+        back_populates="team", cascade="all, delete-orphan", passive_deletes=True
+    )
