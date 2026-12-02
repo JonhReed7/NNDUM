@@ -49,6 +49,8 @@ class RepositoryAnalysisService:
             return
 
         analysis.status = AnalysisStatus.IN_PROGRESS
+        if github_token is None and analysis.user_id:
+            github_token = await self._analyses.get_user_github_token(analysis.user_id)
         await self._analyses.save()
         await self._analyses.commit()
 

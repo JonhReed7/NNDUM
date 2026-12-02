@@ -49,3 +49,5 @@ typing_extensions==4.16.0
 tzdata==2026.6
 uvicorn==0.54.0
 yarl==1.25.1
+celery[redis]==5.5.3
+flower==2.2.0

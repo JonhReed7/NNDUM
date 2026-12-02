@@ -2,6 +2,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analyse_model import Analyse
+from app.models.user_model import User
 
 
 class AnalysisRepository:
@@ -12,6 +13,12 @@ class AnalysisRepository:
         return await self._session.scalar(
             select(Analyse).where(Analyse.id == analysis_id)
         )
+
+    async def get_user_github_token(self, user_id: str | None) -> str | None:
+        if user_id is None:
+            return None
+        user = await self._session.get(User, user_id)
+        return user.github_access_token if user is not None else None
 
     async def add(self, analysis: Analyse) -> None:
         self._session.add(analysis)

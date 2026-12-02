@@ -30,7 +30,9 @@ class Analyse(Base):
     )
     repo_url: Mapped[str] = mapped_column(String, nullable=False)
     status: Mapped[AnalysisStatus] = mapped_column(
-        Enum(AnalysisStatus), default=AnalysisStatus.PENDING, nullable=False
+        Enum(AnalysisStatus, name="AnalysisStatus"),
+        default=AnalysisStatus.PENDING,
+        nullable=False,
     )
     metrics_result: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     error_message: Mapped[str | None] = mapped_column(String, nullable=True)

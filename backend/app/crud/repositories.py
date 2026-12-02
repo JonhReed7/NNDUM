@@ -1,17 +1,17 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
 from app.core.dependencies import get_current_user
 from app.db.session import get_db
-from app.models.analyse_model import Analyse
+from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.user_model import User
 from app.models.project_model import Project
 from app.models.team_model import Team
 from app.repositories.analysis_repository import AnalysisRepository
 from app.schemas.analysis_schemas import AnalysisResponse, AnalysisCreate
 
-from app.services.analyzer import run_repository_analysis
+from app.tasks.analysis_tasks import run_repository_analysis_task
 
 analysis_router = APIRouter(prefix="/analyses", tags=["Analyses"])
 
@@ -23,14 +23,9 @@ analysis_router = APIRouter(prefix="/analyses", tags=["Analyses"])
 )
 async def start_repository_analysis(
     payload: AnalysisCreate,
-    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-
-    github_token = None
-    if current_user:
-        github_token = current_user.github_access_token
 
     if payload.project_id:
         project = await db.get(Project, payload.project_id)
@@ -59,11 +54,16 @@ async def start_repository_analysis(
     await db.commit()
     await db.refresh(new_analysis)
 
-    background_tasks.add_task(
-        run_repository_analysis,
-        analysis_id=new_analysis.id,
-        github_token=github_token,
-    )
+    try:
+        run_repository_analysis_task.delay(new_analysis.id)
+    except Exception as exc:
+        new_analysis.status = AnalysisStatus.FAILED
+        new_analysis.error_message = "Could not enqueue repository analysis"
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Analysis queue is unavailable",
+        ) from exc
 
     return new_analysis
 
