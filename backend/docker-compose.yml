@@ -1,4 +1,25 @@
-﻿services:
+name: nndum
+
+x-backend: &backend
+  build: .
+  environment: &backend-environment
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-12345}@postgres:5432/${POSTGRES_DB:-devpulse}
+    JWT_SECRET: ${JWT_SECRET:-devpulse-local-development-secret-change-me}
+    JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
+    GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-local-placeholder}
+    GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-local-placeholder}
+    GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-local-placeholder}
+    GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-local-placeholder}
+    CELERY_BROKER_URL: redis://redis:6379/0
+    CELERY_RESULT_BACKEND: redis://redis:6379/1
+
+x-backend-dependencies: &backend-dependencies
+  migrate:
+    condition: service_completed_successfully
+  redis:
+    condition: service_healthy
+
+services:
   postgres:
     image: postgres:16-alpine
     environment:
@@ -6,11 +27,11 @@
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-12345}
       POSTGRES_DB: ${POSTGRES_DB:-devpulse}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-devpulse}"]
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
       interval: 5s
       timeout: 3s
       retries: 10
@@ -28,51 +49,45 @@
       retries: 10
     restart: unless-stopped
 
-  api:
-    build: .
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-12345}@postgres:5432/${POSTGRES_DB:-devpulse}
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
-    ports:
-      - "8000:8000"
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "alembic", "upgrade", "head"]
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
+
+  api:
+    <<: *backend
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on: *backend-dependencies
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
 
   worker:
-    build: .
+    <<: *backend
     command: ["celery", "-A", "app.tasks.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=2", "--events"]
-    env_file:
-      - .env
-    environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-12345}@postgres:5432/${POSTGRES_DB:-devpulse}
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
+    depends_on: *backend-dependencies
+    healthcheck:
+      test: ["CMD-SHELL", 'celery -A app.tasks.celery_app:celery_app inspect --timeout=3 --destination="celery@$$HOSTNAME" ping']
+      interval: 10s
+      timeout: 6s
+      retries: 5
     restart: unless-stopped
 
   flower:
-    build: .
+    <<: *backend
+    profiles: [monitoring]
     command: ["celery", "-A", "app.tasks.celery_app:celery_app", "flower", "--address=0.0.0.0", "--port=5555"]
-    env_file:
-      - .env
     environment:
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-12345}@postgres:5432/${POSTGRES_DB:-devpulse}
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CELERY_RESULT_BACKEND: redis://redis:6379/1
+      <<: *backend-environment
       FLOWER_BASIC_AUTH: ${FLOWER_BASIC_AUTH:-devpulse:change-me}
     ports:
-      - "127.0.0.1:5555:5555"
+      - "127.0.0.1:${FLOWER_PORT:-5555}:5555"
     depends_on:
       redis:
         condition: service_healthy
