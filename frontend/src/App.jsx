@@ -1,207 +1,145 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
-import { WorkspaceLayout } from './components/WorkspaceLayout.jsx';
-import { HomePage } from './pages/HomePage.jsx';
-import { AnalysisPage } from './pages/AnalysisPage.jsx';
-import { DashboardPage } from './pages/DashboardPage.jsx';
-import { ReportPage } from './pages/ReportPage.jsx';
-import { MethodologyPage } from './pages/MethodologyPage.jsx';
-import { defaultAnalysis, initialTeams } from './data/demo.js';
-import { clearAuthSession, getAuthSession, login, register, saveAuthSession } from './services/api.js';
+import { WorkspaceApp } from './WorkspaceApp.jsx';
+import {
+  SESSION_EXPIRED_EVENT, clearAuthSession, getAuthSession, login, register, saveAuthSession,
+} from './services/api.js';
 import { completeOAuth } from './services/oauth.js';
 
 const titles = {
   login: 'Вход',
   register: 'Регистрация',
   home: 'Главная',
+  team: 'Команда',
+  project: 'Проект',
   analysis: 'Новый анализ',
-  dashboard: 'Дашборд команды',
-  report: 'Отчёт за спринт',
+  dashboard: 'Дашборд',
+  report: 'Отчёт',
   methodology: 'Методика расчёта',
 };
-
-const demoUserName = 'Максим';
-
-function getUserName(user) {
-  return user?.first_name || user?.username || user?.email || demoUserName;
-}
 
 function getRoute() {
   const location = window.location.hash.startsWith('#/')
     ? window.location.hash.slice(1)
-    : window.location.pathname;
+    : `${window.location.pathname}${window.location.search}`;
   const [path, search = ''] = location.split('?');
-  const route = path.replace(/^\/|\/$/g, '') || (getAuthSession() ? 'home' : 'login');
-  return { name: Object.hasOwn(titles, route) ? route : 'login', search };
+  const name = path.replace(/^\/|\/$/g, '');
+  return { name: Object.hasOwn(titles, name) ? name : 'home', search };
 }
 
-function navigate(name) {
-  window.location.hash = `#/${name}`;
+function navigate(path) {
+  window.location.hash = `#/${path}`;
 }
 
 export function App({ oauthCallback }) {
   const [route, setRoute] = useState(getRoute);
-  const [teams, setTeams] = useState(initialTeams);
-  const [analysis, setAnalysis] = useState(defaultAnalysis);
-  const [userName, setUserName] = useState(() => getUserName(getAuthSession()?.user));
+  const [session, setSession] = useState(getAuthSession);
+  const [demo, setDemo] = useState(false);
+  const [sessionError, setSessionError] = useState('');
   const [callbackError, setCallbackError] = useState(oauthCallback?.error);
   const [callbackPending, setCallbackPending] = useState(Boolean(oauthCallback?.code));
   const oauthExchange = useRef(null);
+  const page = !session && !demo && route.name !== 'register' ? 'login' : route.name;
 
-  const finishAuth = useCallback((session, remember) => {
-    saveAuthSession(session, remember);
-    setUserName(getUserName(session.user));
-    navigate('home');
+  const finishAuth = useCallback((nextSession, remember) => {
+    saveAuthSession(nextSession, remember);
+    setSession(nextSession);
+    setDemo(false);
+    setSessionError('');
+    if (['login', 'register'].includes(getRoute().name)) navigate('home');
   }, []);
 
   useEffect(() => {
     function updateRoute() {
       setRoute(getRoute());
     }
+    function expireSession() {
+      clearAuthSession();
+      setSession(null);
+      setSessionError('Сессия истекла. Войдите снова.');
+    }
     window.addEventListener('hashchange', updateRoute);
     window.addEventListener('popstate', updateRoute);
+    window.addEventListener(SESSION_EXPIRED_EVENT, expireSession);
     return () => {
       window.removeEventListener('hashchange', updateRoute);
       window.removeEventListener('popstate', updateRoute);
+      window.removeEventListener(SESSION_EXPIRED_EVENT, expireSession);
     };
   }, []);
+
   useEffect(() => {
-    document.title = `${titles[route.name]} — DevPulse`;
-    if (route.name === 'login' || route.name === 'register') window.scrollTo(0, 0);
-  }, [route.name, route.search]);
+    document.title = `${titles[page]} — DevPulse`;
+    if (page === 'login' || page === 'register') window.scrollTo(0, 0);
+  }, [page]);
 
   useEffect(() => {
     if (!oauthCallback?.code) return;
-
     // The provider code is single-use, including during StrictMode's second effect setup.
     oauthExchange.current ??= completeOAuth(oauthCallback.provider, oauthCallback.code);
     let active = true;
     async function finishCallback() {
       try {
-        const session = await oauthExchange.current;
-        if (active) finishAuth(session, oauthCallback.remember);
+        const nextSession = await oauthExchange.current;
+        if (active) finishAuth(nextSession, oauthCallback.remember);
       } catch (error) {
         if (active) setCallbackError(error.message);
       } finally {
         if (active) setCallbackPending(false);
       }
     }
-
     finishCallback();
     return () => { active = false; };
   }, [oauthCallback, finishAuth]);
 
   async function handleLogin(formData, signal) {
-    const session = await login({
+    const nextSession = await login({
       email: formData.get('email'),
       password: formData.get('password'),
     }, signal);
-    if (!signal.aborted) finishAuth(session, formData.has('remember'));
+    if (!signal.aborted) finishAuth(nextSession, formData.has('remember'));
   }
 
   async function handleRegister(formData, signal) {
-    const session = await register({
+    const nextSession = await register({
       email: formData.get('email'),
       password: formData.get('password'),
       username: formData.get('username'),
       first_name: formData.get('firstName'),
       last_name: formData.get('lastName'),
     }, signal);
-    if (!signal.aborted) finishAuth(session);
+    if (!signal.aborted) finishAuth(nextSession);
   }
 
   function handleLogout() {
     clearAuthSession();
-    setUserName(demoUserName);
+    setSession(null);
+    setDemo(false);
+    setSessionError('');
     navigate('login');
   }
 
-  function connect(repository, teamId) {
-    const projectName =
-      repository
-        .replace(/\/$/, '')
-        .split('/')
-        .pop()
-        .replace(/\.git$/, '') || 'Новый проект';
-    setAnalysis({ ...defaultAnalysis, repository, teamId, projectName, commit: '' });
-    navigate('analysis');
-  }
-
-  function openProject(project) {
-    setAnalysis({
-      ...defaultAnalysis,
-      projectName: project.name,
-      repository: `https://github.com/${project.repository}`,
-      teamId: project.teamId,
-    });
-    navigate(project.status === 'processing' ? 'analysis' : 'dashboard');
-  }
-
-  const selectedTeam = teams.find((team) => team.id === analysis.teamId);
-  const teamName = selectedTeam?.reportName || selectedTeam?.name || 'Команда «Альфа»';
-
   const authPageProps = {
     callbackPending,
-    callbackError: oauthCallback?.mode === route.name ? callbackError : undefined,
+    callbackError: (oauthCallback?.mode === page && callbackError) || sessionError,
   };
-  if (route.name === 'register') return <RegisterPage onSubmit={handleRegister} {...authPageProps} />;
-  if (route.name === 'login') {
-    return <LoginPage onSubmit={handleLogin} onDemo={() => navigate('home')} {...authPageProps} />;
+  if (page === 'register') return <RegisterPage onSubmit={handleRegister} {...authPageProps} />;
+  if (page === 'login') {
+    return <LoginPage onSubmit={handleLogin} onDemo={session ? undefined : () => {
+      setDemo(true);
+      navigate('home');
+    }} {...authPageProps} />;
   }
 
   return (
-    <>
-      <WorkspaceLayout
-        route={route.name}
-        search={route.search}
-        teams={teams}
-        userName={userName}
-        onNameChange={setUserName}
-        onLogout={handleLogout}
-      >
-        {route.name === 'home' && (
-          <HomePage
-            teams={teams}
-            userName={userName}
-            search={route.search}
-            onConnect={connect}
-            onOpenProject={openProject}
-            onCreateTeam={(name) =>
-              setTeams([
-                ...teams,
-                {
-                  id: `team-${Date.now()}`,
-                  name,
-                  role: 'Владелец',
-                  projects: '0 проектов',
-                  members: ['АИ'],
-                  tone: 'blue',
-                },
-              ])
-            }
-          />
-        )}
-        {route.name === 'analysis' && (
-          <AnalysisPage
-            key={`${analysis.repository}-${analysis.teamId}`}
-            analysis={analysis}
-            teams={teams}
-            onStart={(data) => {
-              setAnalysis(data);
-              navigate('dashboard');
-            }}
-          />
-        )}
-        {route.name === 'dashboard' && (
-          <DashboardPage analysis={analysis} teamName={teamName} onPrint={() => window.print()} />
-        )}
-        {route.name === 'report' && <ReportPage analysis={analysis} teamName={teamName} />}
-        {route.name === 'methodology' && <MethodologyPage analysis={analysis} />}
-      </WorkspaceLayout>
-      <div className="print-report">
-        <ReportPage analysis={analysis} teamName={teamName} printable />
-      </div>
-    </>
+    <WorkspaceApp
+      key={session?.user.id ?? 'demo'}
+      route={route}
+      user={session?.user}
+      demo={demo}
+      navigate={navigate}
+      onLogout={handleLogout}
+    />
   );
 }

@@ -45,7 +45,7 @@ export function WorkspaceButton({
 export function PageHeading({
   title,
   description,
-  projectName = 'Marketplace Web',
+  projectName,
   action,
   children,
   headingId = 'page-title',
@@ -54,13 +54,12 @@ export function PageHeading({
     <header className="workspace-heading">
       <p className="breadcrumbs">
         <a href="#/home?section=projects">Проекты</a>
-        <span aria-hidden="true"> › </span>
-        {projectName}
+        {projectName && <><span aria-hidden="true"> › </span>{projectName}</>}
       </p>
       <div className="workspace-title-row">
         <div>
           <h1 id={headingId}>{title}</h1>
-          <p className="workspace-description">{description}</p>
+          {description && <p className="workspace-description">{description}</p>}
         </div>
         {action}
       </div>

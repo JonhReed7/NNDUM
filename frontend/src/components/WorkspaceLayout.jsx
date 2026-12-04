@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { Brand } from './PromoPanel.jsx';
 import { DesignIcon, Modal, WorkspaceButton } from './WorkspaceUI.jsx';
+import { ProfileSettings } from './ProfileSettings.jsx';
 import { artwork, figmaAsset } from '../assets/figma.js';
 
 const reportLinks = [
@@ -14,8 +15,11 @@ const reportLinks = [
 export function WorkspaceLayout({
   route,
   search = '',
+  analysisId,
   teams,
+  profile,
   userName,
+  demo,
   onNameChange,
   onLogout,
   children,
@@ -56,10 +60,12 @@ export function WorkspaceLayout({
 
   function reportLink(item) {
     const active = route === item.route;
+    const showResult = analysisId && item.route !== 'analysis';
+    const suffix = showResult ? `?analysis=${encodeURIComponent(analysisId)}` : '';
     return (
       <a
         key={item.route}
-        href={`#/${item.route}`}
+        href={`#/${item.route}${suffix}`}
         aria-current={active ? 'page' : undefined}
         className={`report-link ${active ? 'is-active' : ''}`}
       >
@@ -68,7 +74,7 @@ export function WorkspaceLayout({
             ? `  ${item.symbol}`
             : item.symbol}
         </span>
-        <span>{item.label}</span>
+        <span>{item.route === 'dashboard' && !showResult && !demo ? 'История анализов' : item.label}</span>
       </a>
     );
   }
@@ -102,10 +108,10 @@ export function WorkspaceLayout({
         ) : (
           <Brand href="#/home" label="DevPulse — главная" />
         )}
-        {compact ? (
-          <span className="demo-label">● Демо-данные</span>
-        ) : (
+        {compact && demo && <span className="demo-label">● Демо-данные</span>}
+        {!compact && (
           <div className="header-actions">
+            {demo && <span className="demo-label">Демо</span>}
             <div className="header-popover-anchor">
               <button
                 type="button"
@@ -120,10 +126,11 @@ export function WorkspaceLayout({
               {popover === 'teams' && (
                 <div className="header-popover">
                   <p>Мои команды</p>
+                  {teams.length === 0 && <p>Команд пока нет.</p>}
                   {teams.map((team) => (
                     <a
                       key={team.id}
-                      href={`#/home?section=teams&team=${team.id}`}
+                      href={demo ? `#/home?section=teams&team=${team.id}` : `#/team?team=${encodeURIComponent(team.id)}`}
                       onClick={() => setPopover(null)}
                     >
                       {team.name}
@@ -157,7 +164,7 @@ export function WorkspaceLayout({
                 aria-expanded={popover === 'profile'}
                 onClick={() => setPopover(popover === 'profile' ? null : 'profile')}
               >
-                АИ
+                {`${profile?.first_name?.[0] ?? userName[0] ?? ''}${profile?.last_name?.[0] ?? ''}`.toUpperCase()}
               </button>
               {popover === 'profile' && (
                 <div className="header-popover">
@@ -171,7 +178,7 @@ export function WorkspaceLayout({
                   >
                     Настройки профиля
                   </button>
-                  <button type="button" onClick={onLogout}>Выйти</button>
+                  <button type="button" onClick={onLogout}>{demo ? 'Выйти из демо' : 'Выйти'}</button>
                 </div>
               )}
             </div>
@@ -227,7 +234,7 @@ export function WorkspaceLayout({
               </button>
               {reportsOpen && (
                 <div id="report-navigation" className="report-submenu">
-                  {reportLinks.filter((item) => item.route !== 'report').map(reportLink)}
+                  {reportLinks.filter((item) => item.route !== 'report' || analysisId).map(reportLink)}
                 </div>
               )}
               <button
@@ -268,43 +275,18 @@ export function WorkspaceLayout({
       {modal === 'help' && (
         <Modal title="Руководство DevPulse" onClose={() => setModal(null)}>
           <ol className="guide-steps">
-            <li>Откройте «Новый анализ» и выберите команду.</li>
-            <li>Укажите URL репозитория, ветку и период.</li>
-            <li>Запустите демонстрационный анализ и изучите дашборд.</li>
-            <li>Откройте отчёт для выгрузки CSV или методику, чтобы узнать правила расчёта.</li>
+            <li>Откройте «Новый анализ» и введите URL репозитория или выберите существующий проект.</li>
+            <li>Для анализа за определённый период создайте спринт в проекте и выберите его в форме.</li>
+            <li>Запустите анализ. Когда расчёт завершится, откройте дашборд и отчёт.</li>
+            <li>Выгрузите CSV из отчёта или сохраните PDF через окно печати.</li>
           </ol>
-          <p className="dialog-note">
-            Сейчас сервис показывает демо-данные. Подключение репозитория и расчёт на сервере ещё не
-            реализованы.
-          </p>
           <WorkspaceButton href="#/analysis" onClick={() => setModal(null)}>
             Перейти к анализу
           </WorkspaceButton>
         </Modal>
       )}
       {modal === 'settings' && (
-        <Modal title="Настройки профиля" onClose={() => setModal(null)}>
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              onNameChange(new FormData(event.currentTarget).get('displayName').trim());
-              setModal(null);
-            }}
-          >
-            <label className="workspace-field">
-              Имя
-              <input
-                name="displayName"
-                defaultValue={userName}
-                required
-                maxLength={50}
-                pattern=".*\S.*"
-              />
-            </label>
-            <p className="dialog-note">Имя используется в приветствии в этой демо-сессии.</p>
-            <WorkspaceButton type="submit">Сохранить</WorkspaceButton>
-          </form>
-        </Modal>
+        <ProfileSettings profile={profile} demo={demo} userName={userName} onSave={onNameChange} onClose={() => setModal(null)} />
       )}
     </div>
   );

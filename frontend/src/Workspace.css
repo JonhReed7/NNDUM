@@ -96,6 +96,14 @@ body:has(.workspace) { min-width: 0; }
 .workspace-field input[type="date"]:hover::-webkit-calendar-picker-indicator, .workspace-field input[type="date"]:focus::-webkit-calendar-picker-indicator { opacity: .65; }
 .workspace-field select { appearance: none; cursor: pointer; }
 .workspace-error { margin: 12px 0 0; color: var(--error); font-size: 13px; line-height: 20px; }
+.history-panel { padding: 20px 24px; }
+.history-panel > .workspace-button { margin-top: 12px; }
+.history-table td:first-child { overflow-wrap: anywhere; }
+.history-actions, .profile-settings { display: flex; gap: 12px; }
+.history-actions:not(:empty) { margin-top: 16px; flex-wrap: wrap; }
+.profile-settings { flex-direction: column; }
+.profile-settings > .workspace-button { align-self: flex-start; }
+.profile-details p { margin: 0 0 6px; font-size: 13px; color: #586c8b; overflow-wrap: anywhere; }
 .workspace--analysis .workspace-heading { margin-bottom: 33.609px; }
 .analysis-grid { display: grid; grid-template-columns: minmax(0, 1.59659fr) minmax(0, 1fr); align-items: start; gap: 17.25px; margin: 0 .281px 0 -.281px; }
 .analysis-parameters { min-height: 561.047px; padding: 17.609px 27.875px 44.031px; }
