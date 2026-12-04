@@ -8,10 +8,12 @@ from app.core.dependencies import get_current_user
 from app.db.session import get_db
 from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.project_model import Project
+from app.models.sprint_model import Sprint
 from app.models.team_member_model import TeamMember
 from app.models.team_model import Team
 from app.models.user_model import User
 from app.schemas.project_schemas import ProjectCreate, ProjectRead, ProjectUpdate
+from app.schemas.sprint_schemas import SprintCreate, SprintRead
 
 project_router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -148,3 +150,43 @@ async def delete_project(
     if team.owner_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can delete projects")
     await db.delete(project)
+
+
+@project_router.get("/{project_id}/sprints", response_model=list[SprintRead])
+async def list_project_sprints(
+    project_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await _get_project_for_user(db, project_id, user)
+    result = await db.scalars(
+        select(Sprint).where(Sprint.project_id == project_id).order_by(Sprint.start_date.desc())
+    )
+    return result.all()
+
+
+@project_router.post(
+    "/{project_id}/sprints",
+    response_model=SprintRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_project_sprint(
+    project_id: str,
+    payload: SprintCreate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = await _get_project_for_user(db, project_id, user)
+    team = await db.get(Team, project.team_id)
+    if team.owner_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can manage sprints")
+    sprint = Sprint(
+        project_id=project.id,
+        name=payload.name.strip(),
+        start_date=payload.start_date,
+        end_date=payload.end_date,
+        status="completed" if payload.end_date < datetime.now(payload.end_date.tzinfo) else "active",
+    )
+    db.add(sprint)
+    await db.flush()
+    return sprint

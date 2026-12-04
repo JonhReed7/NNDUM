@@ -10,6 +10,24 @@ from app.schemas.metrics_schemas import (
 )
 
 
+
+async def _github_get(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    params: dict | None = None,
+    attempts: int = 3,
+) -> httpx.Response:
+    """Retry transient network failures without hiding GitHub HTTP responses."""
+    for attempt in range(attempts):
+        try:
+            return await client.get(url, params=params)
+        except (httpx.TimeoutException, httpx.TransportError):
+            if attempt + 1 == attempts:
+                raise
+            await asyncio.sleep(0.5 * (2 ** attempt))
+    raise RuntimeError("GitHub request retries exhausted")
+
 def _parse_repo_owner_and_name(repo_url: str) -> tuple[str, str]:
     """Извлекает owner и repo из URL вида https://github.com/owner/repo.git"""
     path = urlparse(str(repo_url)).path.strip("/")
@@ -62,7 +80,7 @@ async def fetch_github_activity_logins(
 
     async with httpx.AsyncClient(headers=headers, timeout=15.0) as client:
         # 1. Получаем коллабораторов репозитория (резервный список команды)
-        collab_resp = await client.get(f"{base_url}/collaborators")
+        collab_resp = await _github_get(client, f"{base_url}/collaborators")
         if collab_resp.status_code == 200:
             collaborators = [
                 user["login"].lower()
@@ -71,7 +89,7 @@ async def fetch_github_activity_logins(
             ]
 
         # 2. Получаем Pull Requests за период
-        prs_resp = await client.get(
+        prs_resp = await _github_get(client,
             f"{base_url}/pulls",
             params={"state": "all", "sort": "updated", "direction": "desc", "per_page": 100},
         )
@@ -82,10 +100,10 @@ async def fetch_github_activity_logins(
                     if login:
                         pr_authors.add(login.lower())
 
-                # Проверяем ревью по каждому свежему PR 
+                # Проверяем ревью по каждому свежему PR
                 if _is_within_sprint(pr.get("updated_at"), sprint_start, sprint_end):
                     pr_number = pr["number"]
-                    reviews_resp = await client.get(f"{base_url}/pulls/{pr_number}/reviews")
+                    reviews_resp = await _github_get(client, f"{base_url}/pulls/{pr_number}/reviews")
                     if reviews_resp.status_code == 200:
                         for rev in reviews_resp.json():
                             if _is_within_sprint(rev.get("submitted_at"), sprint_start, sprint_end):
@@ -93,12 +111,12 @@ async def fetch_github_activity_logins(
                                 if rev_login:
                                     commenters.add(rev_login.lower())
 
-        # 3. Получаем комментарии в Issues и Pull Requests 
+        # 3. Получаем комментарии в Issues и Pull Requests
         comments_params = {"per_page": 100}
         if sprint_start:
             comments_params["since"] = sprint_start.isoformat()
 
-        comments_resp = await client.get(f"{base_url}/issues/comments", params=comments_params)
+        comments_resp = await _github_get(client, f"{base_url}/issues/comments", params=comments_params)
         if comments_resp.status_code == 200:
             for comment in comments_resp.json():
                 if _is_within_sprint(comment.get("created_at"), sprint_start, sprint_end):
@@ -208,7 +226,7 @@ async def calculate_stale_branches(
 
     async with httpx.AsyncClient(headers=headers, timeout=15.0) as client:
         # 1. Получаем все открытые ветки
-        branches_resp = await client.get(
+        branches_resp = await _github_get(client,
             f"{base_url}/branches",
             params={"per_page": 100},
         )
@@ -229,13 +247,13 @@ async def calculate_stale_branches(
             branch_name = branch_obj["name"]
             commit_sha = branch_obj["commit"]["sha"]
 
-            commit_resp = await client.get(f"{base_url}/commits/{commit_sha}")
+            commit_resp = await _github_get(client, f"{base_url}/commits/{commit_sha}")
             if commit_resp.status_code != 200:
                 return None
 
             commit_data = commit_resp.json()
             commit_info = commit_data.get("commit", {})
-   
+
             date_str = (
                 commit_info.get("committer", {}).get("date")
                 or commit_info.get("author", {}).get("date")
@@ -327,7 +345,7 @@ async def calculate_pr_first_response_time(
 
     async with httpx.AsyncClient(headers=headers, timeout=15.0) as client:
         # 1. Получаем список всех PR (открытых и закрытых/смерженных)
-        prs_resp = await client.get(
+        prs_resp = await _github_get(client,
             f"{base_url}/pulls",
             params={"state": "all", "sort": "created", "direction": "desc", "per_page": 100},
         )
@@ -336,7 +354,7 @@ async def calculate_pr_first_response_time(
                 f"Не удалось получить список PR (HTTP {prs_resp.status_code})"
             )
 
-        # Отбираем PR, созданные в рамках спринта 
+        # Отбираем PR, созданные в рамках спринта
         sprint_prs = [
             pr for pr in prs_resp.json()
             if _is_within_sprint(pr.get("created_at"), sprint_start, sprint_end)
@@ -351,9 +369,9 @@ async def calculate_pr_first_response_time(
 
             # Параллельно запрашиваем все 3 типа активности в PR:
             # 1) ревью, 2) общие комментарии в PR, 3) комментарии к строкам кода
-            reviews_req = client.get(f"{base_url}/pulls/{pr_number}/reviews")
-            issue_comments_req = client.get(f"{base_url}/issues/{pr_number}/comments")
-            review_comments_req = client.get(f"{base_url}/pulls/{pr_number}/comments")
+            reviews_req = _github_get(client, f"{base_url}/pulls/{pr_number}/reviews")
+            issue_comments_req = _github_get(client, f"{base_url}/issues/{pr_number}/comments")
+            review_comments_req = _github_get(client, f"{base_url}/pulls/{pr_number}/comments")
 
             reviews_resp, issue_comments_resp, review_comments_resp = await asyncio.gather(
                 reviews_req, issue_comments_req, review_comments_req
@@ -459,7 +477,7 @@ async def calculate_mutual_pr_review(
         # 1. Получаем коллабораторов (на случай если team_members не передан)
         collaborators: set[str] = set()
         if not team_members:
-            collab_resp = await client.get(f"{base_url}/collaborators")
+            collab_resp = await _github_get(client, f"{base_url}/collaborators")
             if collab_resp.status_code == 200:
                 collaborators = {
                     u["login"].lower()
@@ -468,7 +486,7 @@ async def calculate_mutual_pr_review(
                 }
 
         # 2. Получаем все PR репозитория и фильтруем по границам спринта
-        prs_resp = await client.get(
+        prs_resp = await _github_get(client,
             f"{base_url}/pulls",
             params={"state": "all", "sort": "updated", "direction": "desc", "per_page": 100},
         )
@@ -492,9 +510,9 @@ async def calculate_mutual_pr_review(
             cutoff_dt = _parse_iso_dt(pr.get("merged_at")) or _parse_iso_dt(pr.get("closed_at"))
 
             reviews_resp, issue_comments_resp, review_comments_resp = await asyncio.gather(
-                client.get(f"{base_url}/pulls/{pr_number}/reviews"),
-                client.get(f"{base_url}/issues/{pr_number}/comments"),
-                client.get(f"{base_url}/pulls/{pr_number}/comments"),
+                _github_get(client, f"{base_url}/pulls/{pr_number}/reviews"),
+                _github_get(client, f"{base_url}/issues/{pr_number}/comments"),
+                _github_get(client, f"{base_url}/pulls/{pr_number}/comments"),
             )
 
             reviewers_for_pr: set[str] = set()

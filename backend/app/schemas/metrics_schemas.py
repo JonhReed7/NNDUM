@@ -209,9 +209,9 @@ class RepositoryMetrics(MetricModel):
     readme_analyse: ReadmeCompleteness
     regularity_heatmap: WorkRegularity
     deadline_activity: DeadlineActivity
-    team_engagement: TeamEngagement
-    stale_branches: StaleBranches
-    pr_first_response_time: PullRequestResponseTimes
+    team_engagement: TeamEngagement | None = None
+    stale_branches: StaleBranches | None = None
+    pr_first_response_time: PullRequestResponseTimes | None = None
     mutual_pr_review: MutualPullRequestReview | None = None
 
 

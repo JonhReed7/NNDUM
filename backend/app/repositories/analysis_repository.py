@@ -1,8 +1,9 @@
-﻿from sqlalchemy import select, update
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.user_model import User
+from app.models.sprint_model import Sprint
 
 
 class AnalysisRepository:
@@ -25,6 +26,11 @@ class AnalysisRepository:
         )
         await self._session.commit()
         return result.rowcount == 1
+
+    async def get_sprint(self, sprint_id: str | None) -> Sprint | None:
+        if sprint_id is None:
+            return None
+        return await self._session.get(Sprint, sprint_id)
 
     async def get_user_github_token(self, user_id: str | None) -> str | None:
         if user_id is None:

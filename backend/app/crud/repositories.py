@@ -9,6 +9,7 @@ from app.core.dependencies import get_current_user
 from app.db.session import get_db
 from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.project_model import Project
+from app.models.sprint_model import Sprint
 from app.models.team_member_model import TeamMember
 from app.models.team_model import Team
 from app.models.user_model import User
@@ -46,6 +47,12 @@ async def start_repository_analysis(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
+    selected_sprint = None
+    if payload.sprint_id:
+        selected_sprint = await db.get(Sprint, payload.sprint_id)
+        if selected_sprint is None or selected_sprint.project_id != payload.project_id:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Sprint not found for project")
+
     if payload.project_id:
         project = await db.get(Project, payload.project_id)
         if project is None:
@@ -65,6 +72,7 @@ async def start_repository_analysis(
         repo_url=str(payload.repo_url),
         user_id=current_user.id,
         project_id=payload.project_id,
+        sprint_id=payload.sprint_id,
     )
     db.add(analysis)
     await db.commit()

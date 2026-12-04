@@ -1,4 +1,4 @@
-﻿import asyncio
+import asyncio
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
@@ -12,6 +12,7 @@ from app.infrastructure.repository_checkout import (
     with_cloned_repository,
 )
 from app.models.analyse_model import AnalysisStatus
+from app.models.sprint_model import Sprint
 from app.repositories.analysis_repository import AnalysisRepository
 from app.schemas.metrics_schemas import RepositoryMetrics
 from app.services.metrics.api_metrics import (
@@ -59,6 +60,10 @@ class RepositoryAnalysisService:
 
         if github_token is None and analysis.user_id:
             github_token = await self._analyses.get_user_github_token(analysis.user_id)
+        if analysis.sprint_id:
+            sprint = await self._analyses.get_sprint(analysis.sprint_id)
+            if sprint is not None:
+                sprint_start, sprint_end = sprint.start_date, sprint.end_date
 
         logger.info("Analysis %s started", analysis_id)
         try:
@@ -109,17 +114,46 @@ class RepositoryAnalysisService:
             repo_url, github_token, sprint_start, sprint_end, team_members
         )
 
-        (git_metrics, commits), activity, stale, response, reviews = await asyncio.gather(
-            local_task, activity_task, stale_task, response_task, review_task
+        outcomes = await asyncio.gather(
+            local_task,
+            activity_task,
+            stale_task,
+            response_task,
+            review_task,
+            return_exceptions=True,
         )
-        engagement = calculate_team_engagement(commits, activity, team_members)
+        git_result, activity, stale, response, reviews = outcomes
+        if isinstance(git_result, BaseException):
+            raise git_result
+
+        git_metrics, commits = git_result
+        optional_results = {
+            "GitHub activity/engagement": activity,
+            "stale branches": stale,
+            "PR first response time": response,
+            "mutual PR review": reviews,
+        }
+        for metric_name, result in optional_results.items():
+            if isinstance(result, BaseException):
+                logger.warning(
+                    "Analysis GitHub metric unavailable (%s): %s",
+                    metric_name,
+                    type(result).__name__,
+                    exc_info=(type(result), result, result.__traceback__),
+                )
+
+        engagement = (
+            calculate_team_engagement(commits, activity, team_members)
+            if not isinstance(activity, BaseException)
+            else None
+        )
 
         return RepositoryMetrics.model_validate(
             {
                 "team_engagement": engagement,
-                "stale_branches": stale,
-                "pr_first_response_time": response,
-                "mutual_pr_review": reviews,
+                "stale_branches": None if isinstance(stale, BaseException) else stale,
+                "pr_first_response_time": None if isinstance(response, BaseException) else response,
+                "mutual_pr_review": None if isinstance(reviews, BaseException) else reviews,
                 **git_metrics,
             }
         )
