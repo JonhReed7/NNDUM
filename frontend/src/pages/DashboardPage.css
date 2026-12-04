@@ -1,0 +1,27 @@
+.weekday-chart {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  align-items: end;
+  gap: clamp(4px, 1.5vw, 14px);
+  margin: 42px 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--workspace-muted);
+}
+.weekday-column { display: grid; gap: 8px; }
+.weekday-bar-track {
+  display: flex;
+  align-items: end;
+  justify-content: center;
+  height: 110px;
+  border-bottom: 1px solid #dbe7fc;
+  background: repeating-linear-gradient(to top, transparent 0 35px, #eef3fb 35px 36px);
+}
+.weekday-bar { position: relative; width: min(80%, 46px); border-radius: 6px 6px 0 0; background: #4a76ee; }
+.weekday-bar > strong { position: absolute; bottom: calc(100% + 5px); left: 50%; transform: translateX(-50%); color: var(--workspace-ink); }
+.dashboard-contributors { margin-top: 8px; font-size: 13px; }
+.dashboard-contributors th, .dashboard-contributors td { padding: 9px 10px 9px 0; overflow-wrap: anywhere; }
+.dashboard-contributors thead th { color: var(--workspace-muted); font-weight: 600; }
+.dashboard-contributors tbody tr { border-top: 1px solid #e2e8f0; }
+.dashboard-contributors tbody th { font-weight: 500; }
+.dashboard-report-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; }

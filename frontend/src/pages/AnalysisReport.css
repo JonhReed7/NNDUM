@@ -1,0 +1,120 @@
+.analysis-branch {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.analysis-field-help .section-description {
+  margin-bottom: 0;
+}
+
+.analysis-load-error .workspace-button {
+  margin-top: 8px;
+}
+
+.report-grid--live {
+  align-items: start;
+}
+
+.report-grid--live .results-table td {
+  padding-left: 12px;
+  white-space: normal;
+}
+
+.report-passport-actions {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.report-metric-note {
+  display: block;
+  margin-top: 4px;
+  color: #586c8b;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.report-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.report-details {
+  margin-top: 16px;
+  padding: 18px 24px;
+}
+
+.report-details > .workspace-button {
+  margin-top: 15px;
+}
+
+.report-details details {
+  border-top: 1px solid #e2e8f0;
+}
+
+.report-details h2 + details {
+  margin-top: 12px;
+}
+
+.report-details summary {
+  padding: 14px 0;
+  color: #18395b;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.report-detail-table {
+  font-size: 13px;
+}
+
+.report-detail-table th,
+.report-detail-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.report-detail-table th[scope="row"] {
+  font-weight: 500;
+}
+
+.report-detail-table td {
+  overflow-wrap: anywhere;
+}
+
+.report-heatmap th,
+.report-heatmap td {
+  padding: 6px;
+  text-align: center;
+}
+
+.report-heatmap td[data-active] {
+  background: #dceaff;
+  color: #1e40af;
+  font-weight: 700;
+}
+
+@media print {
+  .report-details {
+    padding: 12px 0;
+    border: 0;
+  }
+
+  .report-details summary {
+    break-after: avoid;
+  }
+
+  .report-detail-table tr {
+    break-inside: avoid;
+  }
+
+  .report-heatmap th,
+  .report-heatmap td {
+    padding: 3px 1px;
+    font-size: 8px;
+  }
+}

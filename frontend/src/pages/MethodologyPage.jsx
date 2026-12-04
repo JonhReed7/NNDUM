@@ -1,8 +1,27 @@
 import { PageHeading, Surface } from '../components/WorkspaceUI.jsx';
 import { artwork } from '../assets/figma.js';
-import { metrics } from '../data/demo.js';
+import { metrics as demoMetrics } from '../data/demo.js';
 
-export function MethodologyPage({ analysis }) {
+const liveMetrics = [
+  ['Активность команды', 'Доля участников с коммитом, открытым PR, комментарием или ревью за период.', 'Git и GitHub'],
+  ['Первый отклик на PR', 'Медианное время от открытия PR до первого комментария или ревью другого пользователя. Время считается по PR, на которые ответили.', 'GitHub'],
+  ['Ревью PR', 'Доля проверенных PR и доля участников, оставивших ревью на чужие PR.', 'GitHub'],
+  ['Неактивные ветки', 'Ветки, участвующие в расчёте, считаются неактивными, если с последнего коммита прошло не менее 14 дней.', 'GitHub'],
+  ['Качество сообщений', 'Доля коммитов с содержательными сообщениями по формальной проверке. Отдельно учитываются сообщения в формате Conventional Commits.', 'Git'],
+  ['Распределение изменений', 'Доли изменённых символов по авторам на основе истории коммитов.', 'Git'],
+  ['Полнота README', 'Проверяются описание проекта, инструкции по установке и запуску, обзор структуры. Все три проверки имеют равный вес.', 'Снимок репозитория'],
+  ['Чистота репозитория', 'Доля проверенных коммитов без файлов из отслеживаемых категорий нарушений.', 'Git'],
+  ['Регулярность и активность к дедлайну', 'Распределение коммитов по дням и часам в выбранном часовом поясе. Для спринта отдельно считаются коммиты в последние 24 и 6 часов.', 'Git'],
+  ['Git-история', 'Авторы и коммитеры, merge и revert, частота изменения файлов и наличие артефактов проекта.', 'Git'],
+  ['Задачи и поток PR', 'Назначенные и закрытые Issues, оценённые баллы, связь с PR. Для PR учитываются слияния, время до слияния и объём изменений.', 'GitHub'],
+  ['GitHub Actions', 'Запуски, доля успешных завершённых запусков и средняя длительность по рабочим процессам.', 'GitHub'],
+  ['Рейтинг разработчиков', '60% за выполнение задач по оценённым баллам, 25% за долю слитых среди закрытых PR и 15% за участие в ревью. Рейтинг рассчитывается по доступным компонентам, а покрытие показывает сумму их весов.', 'GitHub'],
+];
+
+export function MethodologyPage({ analysis, demo = false }) {
+  const rows = demo
+    ? demoMetrics.map(({ name, formula, source }) => [name, formula, source])
+    : liveMetrics;
   return (
     <>
       <PageHeading
@@ -11,7 +30,7 @@ export function MethodologyPage({ analysis }) {
         projectName={analysis.projectName}
       />
       <Surface art="methodology-vector9" className="methodology-panel">
-        <h2>Восемь метрик MVP</h2>
+        <h2>{demo ? 'Метрики в примере отчёта' : 'Показатели отчёта'}</h2>
         <div className="table-scroll">
           <table className="methodology-table">
             <thead>
@@ -22,19 +41,18 @@ export function MethodologyPage({ analysis }) {
               </tr>
             </thead>
             <tbody>
-              {metrics.map((metric) => (
-                <tr key={metric.name} style={artwork('methodology-vector10')}>
-                  <th scope="row">{metric.name}</th>
-                  <td>{metric.formula}</td>
-                  <td>{metric.source}</td>
+              {rows.map(([name, formula, source]) => (
+                <tr key={name} style={artwork('methodology-vector10')}>
+                  <th scope="row">{name}</th>
+                  <td>{formula}</td>
+                  <td>{source}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
         <p className="methodology-note" style={artwork('methodology-vector11')}>
-          При отсутствии событий или недоступности источника показываем «Нет данных». Сравниваем
-          периоды одинаковой длины.
+          Для расчёта за период используется выбранный спринт. Показатели GitHub появляются, когда API возвращает нужные данные репозитория.
         </p>
       </Surface>
     </>

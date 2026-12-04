@@ -1,9 +1,11 @@
+const local = ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname);
 const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL?.trim() || 'https://nndum.onrender.com'
+  import.meta.env.VITE_API_BASE_URL?.trim() || (local ? 'http://127.0.0.1:8000' : 'https://nndum.onrender.com')
 ).replace(/\/+$/, '');
 
 const AUTH_STORAGE_KEY = 'devpulse.auth';
 const AUTH_STORAGES = ['sessionStorage', 'localStorage'];
+export const SESSION_EXPIRED_EVENT = 'devpulse:session-expired';
 
 let tabSession;
 
@@ -76,11 +78,11 @@ async function requestAuth(action, credentials, signal) {
     throw new Error('Сервер вернул неполные данные для входа. Попробуйте ещё раз.');
   }
 
-  const { id, email, first_name, last_name, username } = data.user;
+  const { id, email, first_name, last_name, username, has_github_connected } = data.user;
   return {
     access_token: data.access_token,
     token_type: data.token_type ?? 'bearer',
-    user: { id, email, first_name, last_name, username },
+    user: { id, email, first_name, last_name, username, has_github_connected },
   };
 }
 
@@ -148,3 +150,121 @@ export function clearAuthSession() {
     }
   }
 }
+
+const workspaceErrors = {
+  'Team not found': 'Команда не найдена.',
+  'Project not found': 'Проект не найден.',
+  'Sprint not found for project': 'Спринт не найден в выбранном проекте.',
+  'Analysis not found': 'Анализ не найден.',
+  'Analysis task not found': 'Анализ не найден.',
+  'User not found': 'Пользователь не найден. Проверьте ID аккаунта.',
+  'Team member not found': 'Участник команды не найден.',
+  'Member not found': 'Участник команды не найден.',
+  'User is already a team member': 'Пользователь уже состоит в команде.',
+};
+
+function workspaceError(status, detail) {
+  if (status === 401) return 'Сессия истекла. Войдите снова.';
+  if (status === 403) return 'У вас нет прав на это действие.';
+  if (status === 422) return 'Проверьте значения полей формы.';
+  if (typeof detail === 'string') {
+    if (Object.hasOwn(workspaceErrors, detail)) return workspaceErrors[detail];
+    if (/[а-яё]/i.test(detail)) return detail;
+  }
+  if (status === 404) return 'Запрошенные данные не найдены.';
+  if (status === 409) return 'Действие недоступно для текущего состояния записи. Обновите страницу.';
+  if (status >= 500) return 'Сервис временно недоступен. Попробуйте позже.';
+  return 'Не удалось выполнить запрос. Попробуйте ещё раз.';
+}
+
+async function request(path, { method = 'GET', payload, signal } = {}) {
+  const token = getAuthSession()?.access_token;
+  if (!token) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+    throw new Error(workspaceError(401));
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path}`, {
+      method,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(payload !== undefined && { 'Content-Type': 'application/json' }),
+      },
+      body: payload === undefined ? undefined : JSON.stringify(payload),
+      redirect: 'error',
+      signal,
+    });
+  } catch (error) {
+    if (signal?.aborted || error?.name === 'AbortError') throw error;
+    throw new Error('Не удалось связаться с сервером. Проверьте подключение и попробуйте ещё раз.');
+  }
+
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => {
+    signal?.throwIfAborted();
+    return null;
+  });
+  if (response.ok && data !== null) return data;
+
+  if (response.status === 401 && getAuthSession()?.access_token === token) {
+    window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+  }
+  throw new Error(workspaceError(response.status, data?.detail));
+}
+
+function pathFor(collection, id) {
+  return `/${collection}/${encodeURIComponent(id)}`;
+}
+
+function withQuery(path, values) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== undefined && value !== null && value !== '') params.set(name, value);
+  }
+  return params.size ? `${path}?${params}` : path;
+}
+
+async function listAll(path, signal) {
+  const limit = 100;
+  const items = [];
+  for (let offset = 0; ; offset += limit) {
+    const page = await request(withQuery(path, { limit, offset }), { signal });
+    if (!Array.isArray(page)) throw new Error('Сервер вернул неполные данные.');
+    items.push(...page);
+    if (page.length < limit) return items;
+  }
+}
+
+export const getProfile = (signal) => request('/users/me', { signal });
+export const updateProfile = (payload, signal) => request('/users/me', { method: 'PATCH', payload, signal });
+
+export const listTeams = (signal) => listAll('/teams', signal);
+export const createTeam = (payload, signal) => request('/teams', { method: 'POST', payload, signal });
+export const getTeam = (id, signal) => request(pathFor('teams', id), { signal });
+export const updateTeam = (id, payload, signal) => request(pathFor('teams', id), { method: 'PATCH', payload, signal });
+export const deleteTeam = (id, signal) => request(pathFor('teams', id), { method: 'DELETE', signal });
+
+const membersPath = (teamId) => `${pathFor('teams', teamId)}/members`;
+const memberPath = (teamId, userId) => `${membersPath(teamId)}/${encodeURIComponent(userId)}`;
+export const listTeamMembers = (teamId, signal) => request(membersPath(teamId), { signal });
+export const addTeamMember = (teamId, payload, signal) => request(membersPath(teamId), { method: 'POST', payload, signal });
+export const updateTeamMember = (teamId, userId, payload, signal) => request(memberPath(teamId, userId), { method: 'PATCH', payload, signal });
+export const removeTeamMember = (teamId, userId, signal) => request(memberPath(teamId, userId), { method: 'DELETE', signal });
+
+export const listProjects = (signal) => listAll('/projects', signal);
+export const createProject = (payload, signal) => request('/projects', { method: 'POST', payload, signal });
+export const getProject = (id, signal) => request(pathFor('projects', id), { signal });
+export const updateProject = (id, payload, signal) => request(pathFor('projects', id), { method: 'PATCH', payload, signal });
+export const deleteProject = (id, signal) => request(pathFor('projects', id), { method: 'DELETE', signal });
+
+const sprintsPath = (projectId) => `${pathFor('projects', projectId)}/sprints`;
+export const listProjectSprints = (projectId, signal) => request(sprintsPath(projectId), { signal });
+export const createProjectSprint = (projectId, payload, signal) => request(sprintsPath(projectId), { method: 'POST', payload, signal });
+
+export const listAnalyses = (query = {}, signal) => request(withQuery('/analyses', query), { signal });
+export const startAnalysis = (payload, signal) => request('/analyses/', { method: 'POST', payload, signal });
+export const getAnalysis = (id, signal) => request(pathFor('analyses', id), { signal });
+export const retryAnalysis = (id, signal) => request(`${pathFor('analyses', id)}/retry`, { method: 'POST', signal });
+export const saveAnalysisAsProject = (id, payload, signal) => request(`${pathFor('analyses', id)}/save-as-project`, { method: 'POST', payload, signal });
