@@ -1,28 +1,13 @@
-from contextlib import asynccontextmanager
-
 from fastapi import FastAPI
 import uvicorn
 from starlette.middleware.cors import CORSMiddleware
 
 from app.crud.repositories import analysis_router
 from app.crud.users import user_router
-from app.db.base import engine, Base
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-
-    from app.models import user_model, teamModel, teamMemberModel, projectModel, sprintModel
-
-
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-
-    yield
-
-
-app = FastAPI(lifespan=lifespan)
+from app.crud.users import profile_router
+from app.crud.teams import team_router
+from app.crud.projects import project_router
+app = FastAPI()
 
 app.add_middleware(
     CORSMiddleware,
@@ -33,6 +18,9 @@ app.add_middleware(
 )
 
 app.include_router(user_router)
+app.include_router(profile_router)
+app.include_router(team_router)
+app.include_router(project_router)
 app.include_router(analysis_router)
 
 
@@ -41,5 +29,5 @@ async def get_status():
     return {"status": "ok"}
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     uvicorn.run(app, host="0.0.0.0", port=8000)
