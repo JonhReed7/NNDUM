@@ -1,8 +1,9 @@
-import asyncio
+﻿import asyncio
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
+import httpx
 from pydriller import Commit, Repository
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,7 +13,7 @@ from app.infrastructure.repository_checkout import (
 )
 from app.models.analyse_model import AnalysisStatus
 from app.repositories.analysis_repository import AnalysisRepository
-from app.schemas.metrics_schemas import AnalysisResult, RepositoryMetrics
+from app.schemas.metrics_schemas import RepositoryMetrics
 from app.services.metrics.api_metrics import (
     calculate_mutual_pr_review,
     calculate_stale_branches,
@@ -44,16 +45,22 @@ class RepositoryAnalysisService:
         sprint_end: datetime | None = None,
         team_members: list[dict] | None = None,
     ) -> None:
-        analysis = await self._analyses.get(analysis_id)
-        if analysis is None:
+        claimed = await self._analyses.claim_for_processing(analysis_id)
+        if not claimed:
+            logger.info(
+                "Skipping analysis %s: missing or status is not pending", analysis_id
+            )
             return
 
-        analysis.status = AnalysisStatus.IN_PROGRESS
+        analysis = await self._analyses.get(analysis_id)
+        if analysis is None:
+            logger.error("Claimed analysis %s could not be loaded", analysis_id)
+            return
+
         if github_token is None and analysis.user_id:
             github_token = await self._analyses.get_user_github_token(analysis.user_id)
-        await self._analyses.save()
-        await self._analyses.commit()
 
+        logger.info("Analysis %s started", analysis_id)
         try:
             metrics = await self._collect_metrics(
                 analysis.repo_url,
@@ -64,13 +71,14 @@ class RepositoryAnalysisService:
             )
             analysis.metrics_result = metrics.model_dump(mode="json")
             analysis.status = AnalysisStatus.COMPLETED
+            analysis.error_message = None
+            logger.info("Analysis %s completed", analysis_id)
         except Exception as exc:
-            logger.exception("Repository analysis %s failed", analysis_id)
-            error_text = str(exc).strip() or f"{type(exc).__name__}: {exc!r}"
-            if github_token:
-                error_text = error_text.replace(github_token, "***")
+            logger.exception(
+                "Analysis %s failed with %s", analysis_id, type(exc).__name__
+            )
             analysis.status = AnalysisStatus.FAILED
-            analysis.error_message = error_text
+            analysis.error_message = _user_facing_error(exc)
         finally:
             analysis.completed_at = datetime.now(timezone.utc)
             await self._analyses.save()
@@ -115,6 +123,22 @@ class RepositoryAnalysisService:
                 **git_metrics,
             }
         )
+
+
+def _user_facing_error(exc: Exception) -> str:
+    if isinstance(exc, httpx.TimeoutException):
+        return "GitHub не ответил вовремя. Повторите анализ позднее."
+    if isinstance(exc, httpx.HTTPStatusError):
+        status_code = exc.response.status_code
+        if status_code in (401, 403):
+            return "Нет доступа к репозиторию или данным GitHub. Проверьте URL и права доступа."
+        if status_code == 404:
+            return "Репозиторий или данные GitHub не найдены. Проверьте URL и доступ."
+        if status_code == 429:
+            return "GitHub ограничил число запросов. Повторите анализ позднее."
+    if isinstance(exc, ValueError):
+        return "Не удалось обработать URL репозитория или данные GitHub. Проверьте URL и повторите анализ."
+    return "Не удалось проанализировать репозиторий. Проверьте доступ и попробуйте запустить анализ повторно."
 
 
 def _analyze_local_repository(

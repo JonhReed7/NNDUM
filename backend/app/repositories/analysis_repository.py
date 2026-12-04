@@ -1,7 +1,7 @@
-﻿from sqlalchemy import select
+﻿from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.analyse_model import Analyse
+from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.user_model import User
 
 
@@ -13,6 +13,18 @@ class AnalysisRepository:
         return await self._session.scalar(
             select(Analyse).where(Analyse.id == analysis_id)
         )
+
+    async def claim_for_processing(self, analysis_id: str) -> bool:
+        result = await self._session.execute(
+            update(Analyse)
+            .where(
+                Analyse.id == analysis_id,
+                Analyse.status == AnalysisStatus.PENDING,
+            )
+            .values(status=AnalysisStatus.IN_PROGRESS)
+        )
+        await self._session.commit()
+        return result.rowcount == 1
 
     async def get_user_github_token(self, user_id: str | None) -> str | None:
         if user_id is None:
