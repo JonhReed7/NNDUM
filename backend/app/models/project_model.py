@@ -19,7 +19,7 @@ class Project(Base):
     name: Mapped[str] = mapped_column(nullable=False)
     repo_url: Mapped[str] = mapped_column(nullable=False)
     branch: Mapped[str] = mapped_column(default="main")
-    timezone: Mapped[str] = mapped_column(default="UTC+0")
+    timezone: Mapped[str] = mapped_column(default="UTC")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         server_default=func.now(),

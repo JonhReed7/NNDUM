@@ -1,7 +1,8 @@
 ﻿from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator, model_validator
 
+from app.core.timezone_utils import normalize_timezone_name
 from app.models.analyse_model import AnalysisStatus
 from app.schemas.metrics_schemas import AnalysisResult
 
@@ -10,6 +11,12 @@ class AnalysisCreate(BaseModel):
     repo_url: HttpUrl
     project_id: str | None = None
     sprint_id: str | None = None
+    timezone: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @field_validator("timezone")
+    @classmethod
+    def validate_timezone(cls, value: str | None) -> str | None:
+        return normalize_timezone_name(value) if value is not None else None
 
     @model_validator(mode="after")
     def sprint_requires_project(self):
@@ -28,6 +35,7 @@ class AnalysisResponse(BaseModel):
     repo_url: str
     project_id: str | None = None
     sprint_id: str | None = None
+    timezone: str | None = None
     status: AnalysisStatus
     metrics_result: AnalysisResult | None = None
     error_message: str | None = None

@@ -73,6 +73,7 @@ async def start_repository_analysis(
         user_id=current_user.id,
         project_id=payload.project_id,
         sprint_id=payload.sprint_id,
+        timezone=payload.timezone,
     )
     db.add(analysis)
     await db.commit()
@@ -160,7 +161,7 @@ async def save_analysis_as_project(
         name=payload.name.strip(),
         repo_url=analysis.repo_url,
         branch="main",
-        timezone="UTC+0",
+        timezone=analysis.timezone or "UTC",
     )
     db.add(project)
     await db.flush()

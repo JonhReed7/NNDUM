@@ -1,4 +1,5 @@
 import asyncio
+import re
 from datetime import datetime, timezone
 from statistics import median
 from urllib.parse import urlparse
@@ -6,7 +7,7 @@ import httpx
 from pydriller import Commit
 from app.schemas.metrics_schemas import (
     MutualPullRequestReview, PullRequestResponseTimes, StaleBranches,
-    TeamEngagement,
+    TeamEngagement, GitHubIssuesContribution, PullRequestFlow, GitHubActionsCI,
 )
 
 
@@ -619,4 +620,283 @@ async def calculate_mutual_pr_review(
         "reviewed_prs_count": reviewed_prs_count,
         "reviewed_prs_share_percent": reviewed_prs_share,
         "members": members_breakdown,
+    })
+
+
+async def calculate_github_issues_contribution(
+    repo_url: str,
+    github_token: str | None = None,
+    sprint_start: datetime | None = None,
+    sprint_end: datetime | None = None,
+) -> GitHubIssuesContribution:
+    """Report issue delivery using estimate:<points> labels and explicit PR closing refs."""
+    owner, repo = _parse_repo_owner_and_name(repo_url)
+    headers = {"Accept": "application/vnd.github+json"}
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+
+    issues_by_number: dict[int, dict] = {}
+    linked_issue_numbers: set[int] = set()
+    async with httpx.AsyncClient(headers=headers, timeout=20.0) as client:
+        for page in range(1, 6):
+            response = await _github_get(
+                client,
+                f"https://api.github.com/repos/{owner}/{repo}/issues",
+                params={"state": "all", "per_page": 100, "page": page, "sort": "updated", "direction": "desc"},
+            )
+            if response.status_code != 200:
+                raise RuntimeError(f"GitHub Issues API returned HTTP {response.status_code}")
+            rows = response.json()
+            if not rows:
+                break
+            for issue in rows:
+                if "pull_request" in issue:
+                    continue
+                if not (
+                    _is_within_sprint(issue.get("created_at"), sprint_start, sprint_end)
+                    or _is_within_sprint(issue.get("closed_at"), sprint_start, sprint_end)
+                    or _is_within_sprint(issue.get("updated_at"), sprint_start, sprint_end)
+                ):
+                    continue
+                points = None
+                for label in issue.get("labels", []):
+                    label_name = label.get("name", "")
+                    if label_name.lower().startswith("estimate:"):
+                        try:
+                            points = float(label_name.split(":", 1)[1])
+                        except ValueError:
+                            pass
+                issues_by_number[issue["number"]] = {
+                    "assignees": sorted({a["login"].lower() for a in issue.get("assignees", []) if a.get("login")}),
+                    "points": points,
+                    "created_at": _parse_iso_dt(issue.get("created_at")),
+                    "closed_at": _parse_iso_dt(issue.get("closed_at")),
+                    "due_on": _parse_iso_dt((issue.get("milestone") or {}).get("due_on")),
+                }
+            if len(rows) < 100:
+                break
+
+        # A PR is linked only when its body explicitly closes/fixes/resolves an issue.
+        for page in range(1, 6):
+            response = await _github_get(
+                client,
+                f"https://api.github.com/repos/{owner}/{repo}/pulls",
+                params={"state": "all", "per_page": 100, "page": page, "sort": "updated", "direction": "desc"},
+            )
+            if response.status_code != 200:
+                raise RuntimeError(f"GitHub Pull Requests API returned HTTP {response.status_code}")
+            prs = response.json()
+            if not prs:
+                break
+            for pr in prs:
+                if not (
+                    _is_within_sprint(pr.get("created_at"), sprint_start, sprint_end)
+                    or _is_within_sprint(pr.get("merged_at"), sprint_start, sprint_end)
+                ):
+                    continue
+                body = f"{pr.get('title') or ''}\n{pr.get('body') or ''}"
+                for match in re.finditer(r"(?i)\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)\s+#(\d+)\b", body):
+                    number = int(match.group(1))
+                    if number in issues_by_number:
+                        linked_issue_numbers.add(number)
+            if len(prs) < 100:
+                break
+
+    period_end = sprint_end or datetime.now(timezone.utc)
+    by_login: dict[str, dict] = {}
+    unestimated = 0
+    overdue_total = 0
+    for number, issue in issues_by_number.items():
+        assignees = issue["assignees"]
+        closed_in_period = issue["closed_at"] is not None and _is_within_sprint(
+            issue["closed_at"].isoformat(), sprint_start, sprint_end
+        )
+        due = issue["due_on"]
+        overdue = bool(
+            issue["closed_at"] is None
+            and due is not None
+            and due < period_end
+        )
+        if overdue:
+            overdue_total += 1
+        if issue["points"] is None:
+            unestimated += 1
+        lifetime = None
+        if issue["created_at"] is not None:
+            lifetime_end = issue["closed_at"] or period_end
+            lifetime = max(0.0, (lifetime_end - issue["created_at"]).total_seconds() / 3600)
+        for login in assignees:
+            row = by_login.setdefault(login, {"assigned": 0, "completed": 0, "points_assigned": 0.0, "points_completed": 0.0, "estimated": 0, "linked": 0, "overdue": 0, "lifetimes": []})
+            row["assigned"] += 1
+            row["completed"] += int(closed_in_period)
+            row["linked"] += int(number in linked_issue_numbers)
+            row["overdue"] += int(overdue)
+            if lifetime is not None:
+                row["lifetimes"].append(lifetime)
+            if issue["points"] is not None:
+                share = issue["points"] / max(1, len(assignees))
+                row["points_assigned"] += share
+                row["estimated"] += 1
+                if closed_in_period:
+                    row["points_completed"] += share
+
+    members = []
+    for login, row in sorted(by_login.items()):
+        assigned_points = row["points_assigned"]
+        lifetimes = row["lifetimes"]
+        members.append({
+            "github_login": login,
+            "assigned_issues_count": row["assigned"],
+            "completed_issues_count": row["completed"],
+            "estimated_points_assigned": round(assigned_points, 2) if row["estimated"] else None,
+            "estimated_points_completed": round(row["points_completed"], 2) if row["estimated"] else None,
+            "completion_percent": round(row["points_completed"] / assigned_points * 100, 2) if assigned_points else None,
+            "linked_pr_issues_count": row["linked"],
+            "overdue_open_issues_count": row["overdue"],
+            "average_lifetime_hours": round(sum(lifetimes) / len(lifetimes), 2) if lifetimes else None,
+        })
+    return GitHubIssuesContribution.model_validate({
+        "period_start": sprint_start,
+        "period_end": sprint_end,
+        "issues_in_period_count": len(issues_by_number),
+        "unestimated_issues_count": unestimated,
+        "linked_issues_count": len(linked_issue_numbers),
+        "overdue_open_issues_count": overdue_total,
+        "members": members,
+    })
+
+
+
+async def calculate_pull_request_flow(
+    repo_url: str,
+    github_token: str | None = None,
+    sprint_start: datetime | None = None,
+    sprint_end: datetime | None = None,
+) -> PullRequestFlow:
+    """Measure PR cycle time, size, commit count and submitted review events."""
+    owner, repo = _parse_repo_owner_and_name(repo_url)
+    headers = {"Accept": "application/vnd.github+json"}
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    async with httpx.AsyncClient(headers=headers, timeout=20.0) as client:
+        response = await _github_get(
+            client,
+            f"https://api.github.com/repos/{owner}/{repo}/pulls",
+            params={"state": "all", "per_page": 100, "sort": "updated", "direction": "desc"},
+        )
+        if response.status_code != 200:
+            raise RuntimeError(f"GitHub Pull Requests API returned HTTP {response.status_code}")
+        selected = [
+            pr for pr in response.json()
+            if _is_within_sprint(pr.get("created_at"), sprint_start, sprint_end)
+            or _is_within_sprint(pr.get("merged_at"), sprint_start, sprint_end)
+        ]
+        semaphore = asyncio.Semaphore(8)
+        async def review_count(pr: dict) -> int:
+            async with semaphore:
+                reviews = await _github_get(client, f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr['number']}/reviews")
+            if reviews.status_code != 200:
+                raise RuntimeError(f"GitHub PR review API returned HTTP {reviews.status_code}")
+            return sum(1 for item in reviews.json() if item.get("submitted_at") and item.get("state") != "PENDING")
+        review_counts = await asyncio.gather(*(review_count(pr) for pr in selected))
+
+    items = []
+    cycle_values = []
+    for pr, review_submissions in zip(selected, review_counts):
+        created = _parse_iso_dt(pr.get("created_at"))
+        merged = _parse_iso_dt(pr.get("merged_at"))
+        cycle_hours = max(0.0, (merged-created).total_seconds()/3600) if created and merged else None
+        if cycle_hours is not None:
+            cycle_values.append(cycle_hours)
+        items.append({
+            "pr_number": pr["number"],
+            "title": pr.get("title") or "",
+            "author": (pr.get("user") or {}).get("login", "unknown"),
+            "state": "merged" if merged else pr.get("state", "unknown"),
+            "created_at": created,
+            "merged_at": merged,
+            "cycle_time_hours": round(cycle_hours, 2) if cycle_hours is not None else None,
+            "additions": pr.get("additions", 0),
+            "deletions": pr.get("deletions", 0),
+            "changed_files": pr.get("changed_files", 0),
+            "commits_count": pr.get("commits", 0),
+            "review_submissions_count": review_submissions,
+        })
+    merged_count = sum(1 for item in items if item["state"] == "merged")
+    return PullRequestFlow.model_validate({
+        "pull_requests_count": len(items),
+        "merged_count": merged_count,
+        "closed_without_merge_count": sum(1 for item in items if item["state"] == "closed"),
+        "average_cycle_time_hours": round(sum(cycle_values)/len(cycle_values),2) if cycle_values else None,
+        "median_cycle_time_hours": round(median(cycle_values),2) if cycle_values else None,
+        "average_changed_files": round(sum(i["changed_files"] for i in items)/len(items),2) if items else None,
+        "average_additions": round(sum(i["additions"] for i in items)/len(items),2) if items else None,
+        "pull_requests": items,
+    })
+
+
+async def calculate_github_actions_ci(
+    repo_url: str,
+    github_token: str | None = None,
+    sprint_start: datetime | None = None,
+    sprint_end: datetime | None = None,
+) -> GitHubActionsCI:
+    """Summarize workflow runs in the selected sprint (or latest API page)."""
+    owner, repo = _parse_repo_owner_and_name(repo_url)
+    headers = {"Accept": "application/vnd.github+json"}
+    if github_token:
+        headers["Authorization"] = f"Bearer {github_token}"
+    params = {"per_page": 100, "page": 1}
+    if sprint_start and sprint_end:
+        params["created"] = f"{sprint_start.date().isoformat()}..{sprint_end.date().isoformat()}"
+    async with httpx.AsyncClient(headers=headers, timeout=20.0) as client:
+        response = await _github_get(
+            client, f"https://api.github.com/repos/{owner}/{repo}/actions/runs", params=params
+        )
+    if response.status_code != 200:
+        raise RuntimeError(f"GitHub Actions API returned HTTP {response.status_code}")
+    runs = response.json().get("workflow_runs", [])
+    included = [
+        run for run in runs
+        if (sprint_start is None or _is_within_sprint(run.get("created_at"), sprint_start, sprint_end))
+    ]
+    workflow_groups: dict[str, list[dict]] = {}
+    durations: list[float] = []
+    successful = failed = completed = 0
+    for run in included:
+        name = run.get("name") or "(unnamed workflow)"
+        workflow_groups.setdefault(name, []).append(run)
+        if run.get("status") != "completed":
+            continue
+        completed += 1
+        if run.get("conclusion") == "success":
+            successful += 1
+        elif run.get("conclusion") in {"failure", "timed_out", "action_required"}:
+            failed += 1
+        started = _parse_iso_dt(run.get("run_started_at"))
+        ended = _parse_iso_dt(run.get("updated_at"))
+        if started and ended and ended >= started:
+            durations.append((ended-started).total_seconds()/60)
+    per_workflow = []
+    for name, group in sorted(workflow_groups.items()):
+        finished = [r for r in group if r.get("status") == "completed"]
+        ok = sum(r.get("conclusion") == "success" for r in finished)
+        bad = sum(r.get("conclusion") in {"failure", "timed_out", "action_required"} for r in finished)
+        group_durations = []
+        for run in finished:
+            started, ended = _parse_iso_dt(run.get("run_started_at")), _parse_iso_dt(run.get("updated_at"))
+            if started and ended and ended >= started:
+                group_durations.append((ended-started).total_seconds()/60)
+        per_workflow.append({
+            "workflow_name": name, "runs_count": len(group), "success_count": ok,
+            "failure_count": bad,
+            "success_rate_percent": round(ok/len(finished)*100,2) if finished else None,
+            "average_duration_minutes": round(sum(group_durations)/len(group_durations),2) if group_durations else None,
+        })
+    return GitHubActionsCI.model_validate({
+        "runs_count": len(included), "completed_runs_count": completed,
+        "successful_runs_count": successful, "failed_runs_count": failed,
+        "success_rate_percent": round(successful/completed*100,2) if completed else None,
+        "average_duration_minutes": round(sum(durations)/len(durations),2) if durations else None,
+        "workflows": per_workflow,
     })

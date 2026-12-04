@@ -1,28 +1,22 @@
 import re
 from collections import defaultdict
 from datetime import timezone, datetime, timedelta, tzinfo
-from pathlib import PurePosixPath
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from pathlib import Path, PurePosixPath
+from zoneinfo import ZoneInfo
+
+from app.core.timezone_utils import normalize_timezone_name
 
 from pydriller import Commit, ModificationType
 from app.schemas.metrics_schemas import (
     ChangesVolumeDistribution, CommitMessageQuality, DeadlineActivity,
-    RepositoryCleanliness, WorkRegularity,
+    RepositoryCleanliness, WorkRegularity, GitHistorySignals,
 )
 
 
 
 def _get_timezone(timezone_name: str):
     """Возвращает ZoneInfo, а на Windows без пакета tzdata — фиксированный сдвиг."""
-    try:
-        return ZoneInfo(timezone_name)
-    except ZoneInfoNotFoundError:
-        fallback_offsets = {
-            "Asia/Yekaterinburg": timezone(timedelta(hours=5)),
-            "Europe/Moscow": timezone(timedelta(hours=3)),
-            "UTC": timezone.utc,
-        }
-        return fallback_offsets.get(timezone_name, timezone(timedelta(hours=5)))
+    return ZoneInfo(normalize_timezone_name(timezone_name))
 
 # Стоп-слова и шаблонные фразы, по которым непонятно, что именно изменилось
 GENERIC_MESSAGES = {
@@ -312,7 +306,7 @@ WEEKDAYS_RU = [
 
 def calculate_work_regularity(
     commits: list[Commit],
-    timezone_name: str = "Asia/Yekaterinburg",
+    timezone_name: str = "UTC",
     sprint_days: int | None = None,
 ) -> WorkRegularity:
     """
@@ -408,7 +402,7 @@ def _ensure_aware_dt(dt: datetime, default_tz: tzinfo) -> datetime:
 def calculate_deadline_activity(
     commits: list[Commit],
     deadline: datetime | None,
-    timezone_name: str = "Asia/Yekaterinburg",
+    timezone_name: str = "UTC",
     last_hours_window: int = 24,
 ) -> DeadlineActivity:
     """
@@ -508,4 +502,88 @@ def calculate_deadline_activity(
             },
         },
         "deadline_proximity": deadline_stats,
+    })
+
+
+_FILE_CATEGORIES = {
+    "code": {".py", ".js", ".jsx", ".ts", ".tsx", ".java", ".kt", ".go", ".rs", ".c", ".h", ".cpp", ".cs", ".php", ".rb", ".swift"},
+    "tests": {"test", "tests", "spec", "specs"},
+    "docs": {".md", ".rst", ".txt", ".adoc"},
+    "config": {".yml", ".yaml", ".toml", ".ini", ".cfg", ".json", ".xml"},
+}
+
+def calculate_git_history_signals(commits: list[Commit], repo_path: Path | None = None) -> GitHistorySignals:
+    """Summarize churn hotspots, file categories and commit attribution signals."""
+    from collections import Counter
+
+    authors: set[str] = set()
+    committers: set[str] = set()
+    mismatches = merges = reverts = 0
+    category_counts: Counter[str] = Counter()
+    file_commits: Counter[str] = Counter()
+    file_churn: Counter[str] = Counter()
+
+    for commit in commits:
+        author = (commit.author.email or commit.author.name or "unknown").strip().lower()
+        committer_obj = getattr(commit, "committer", None)
+        committer = ((getattr(committer_obj, "email", None) or getattr(committer_obj, "name", None) or author).strip().lower())
+        authors.add(author)
+        committers.add(committer)
+        mismatches += int(author != committer)
+        merges += int(bool(commit.merge))
+        message = (commit.msg or "").strip().lower()
+        reverts += int(message.startswith("revert ") or message.startswith("revert\n"))
+
+        paths_in_commit: set[str] = set()
+        for modified in commit.modified_files:
+            path = (modified.new_path or modified.old_path or "").replace("\\", "/")
+            if not path:
+                continue
+            paths_in_commit.add(path)
+            suffix = PurePosixPath(path).suffix.lower()
+            segments = {segment.lower() for segment in PurePosixPath(path).parts}
+            if segments & _FILE_CATEGORIES["tests"] or "test" in PurePosixPath(path).name.lower():
+                category = "tests"
+            elif suffix in _FILE_CATEGORIES["docs"] or segments & {"docs", "documentation"}:
+                category = "docs"
+            elif suffix in _FILE_CATEGORIES["config"]:
+                category = "config"
+            elif suffix in _FILE_CATEGORIES["code"]:
+                category = "code"
+            else:
+                category = "other"
+            category_counts[category] += 1
+            file_churn[path] += max(0, modified.added_lines or 0) + max(
+                0, modified.deleted_lines or 0
+            )
+        for path in paths_in_commit:
+            file_commits[path] += 1
+
+    hot_files = [
+        {"file_path": path, "commits_count": count, "changed_lines": file_churn[path]}
+        for path, count in file_commits.most_common(10)
+    ]
+    root = repo_path or Path.cwd()
+    root_entries = {entry.name.lower() for entry in root.iterdir()} if root.exists() else set()
+    has_tests = any(
+        "test" in part.lower() or "spec" in part.lower()
+        for entry in root.rglob("*") if entry.is_file()
+        for part in entry.relative_to(root).parts
+    ) if root.exists() else False
+    artifacts = {
+        "readme": any(name.startswith("readme") for name in root_entries),
+        "contributing": any(name.startswith("contributing") for name in root_entries),
+        "gitignore": ".gitignore" in root_entries,
+        "license": any(name.startswith("license") or name.startswith("licence") for name in root_entries),
+        "tests": has_tests,
+    }
+    return GitHistorySignals.model_validate({
+        "authors_count": len(authors),
+        "committers_count": len(committers),
+        "author_committer_mismatch_count": mismatches,
+        "merge_commits_count": merges,
+        "revert_commits_count": reverts,
+        "files_by_category": dict(category_counts),
+        "hot_files": hot_files,
+        "repository_artifacts": artifacts,
     })

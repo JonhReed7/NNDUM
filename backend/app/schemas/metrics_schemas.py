@@ -201,6 +201,117 @@ class MutualPullRequestReview(MetricModel):
     members: list[ReviewedTeamMember]
 
 
+class CIWorkflowMetric(MetricModel):
+    workflow_name: str
+    runs_count: int
+    success_count: int
+    failure_count: int
+    success_rate_percent: float | None
+    average_duration_minutes: float | None
+
+
+class GitHubActionsCI(MetricModel):
+    runs_count: int
+    completed_runs_count: int
+    successful_runs_count: int
+    failed_runs_count: int
+    success_rate_percent: float | None
+    average_duration_minutes: float | None
+    workflows: list[CIWorkflowMetric]
+
+
+class PullRequestFlowItem(MetricModel):
+    pr_number: int
+    title: str
+    author: str
+    state: str
+    created_at: datetime
+    merged_at: datetime | None
+    cycle_time_hours: float | None
+    additions: int
+    deletions: int
+    changed_files: int
+    commits_count: int
+    review_submissions_count: int
+
+
+class PullRequestFlow(MetricModel):
+    pull_requests_count: int
+    merged_count: int
+    closed_without_merge_count: int
+    average_cycle_time_hours: float | None
+    median_cycle_time_hours: float | None
+    average_changed_files: float | None
+    average_additions: float | None
+    pull_requests: list[PullRequestFlowItem]
+
+
+class DeveloperIssueContribution(MetricModel):
+    github_login: str
+    assigned_issues_count: int
+    completed_issues_count: int
+    estimated_points_assigned: float | None
+    estimated_points_completed: float | None
+    completion_percent: float | None
+    linked_pr_issues_count: int
+    overdue_open_issues_count: int
+    average_lifetime_hours: float | None
+
+
+class GitHubIssuesContribution(MetricModel):
+    period_start: datetime | None
+    period_end: datetime | None
+    issues_in_period_count: int
+    unestimated_issues_count: int
+    linked_issues_count: int
+    overdue_open_issues_count: int
+    members: list[DeveloperIssueContribution]
+
+
+class HotFile(MetricModel):
+    file_path: str
+    commits_count: int
+    changed_lines: int
+
+
+class GitHistorySignals(MetricModel):
+    authors_count: int
+    committers_count: int
+    author_committer_mismatch_count: int
+    merge_commits_count: int
+    revert_commits_count: int
+    files_by_category: dict[str, int]
+    hot_files: list[HotFile]
+    repository_artifacts: dict[str, bool]
+
+
+class DeveloperRatingComponent(MetricModel):
+    key: str
+    score_100: float | None
+    weight: float
+    available: bool
+    numerator: float | None
+    denominator: float | None
+
+
+class DeveloperRating(MetricModel):
+    rank: int | None
+    github_login: str
+    rating_100: float | None
+    rating_status: str
+    data_coverage_percent: float
+    components: list[DeveloperRatingComponent]
+
+
+class DeveloperRatingsDashboard(MetricModel):
+    score_scale: int
+    formula_version: str
+    period_start: datetime | None
+    period_end: datetime | None
+    weights: dict[str, float]
+    developers: list[DeveloperRating]
+
+
 class RepositoryMetrics(MetricModel):
     sprint_commits_counts: int
     changes_volume_distribution: ChangesVolumeDistribution
@@ -213,6 +324,11 @@ class RepositoryMetrics(MetricModel):
     stale_branches: StaleBranches | None = None
     pr_first_response_time: PullRequestResponseTimes | None = None
     mutual_pr_review: MutualPullRequestReview | None = None
+    github_issues_contribution: GitHubIssuesContribution | None = None
+    pull_request_flow: PullRequestFlow | None = None
+    github_actions_ci: GitHubActionsCI | None = None
+    git_history_signals: GitHistorySignals | None = None
+    developer_ratings: DeveloperRatingsDashboard | None = None
 
 
 class AnalysisResult(RepositoryMetrics):

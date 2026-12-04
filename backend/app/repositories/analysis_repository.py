@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.user_model import User
 from app.models.sprint_model import Sprint
+from app.models.project_model import Project
 
 
 class AnalysisRepository:
@@ -31,6 +32,12 @@ class AnalysisRepository:
         if sprint_id is None:
             return None
         return await self._session.get(Sprint, sprint_id)
+
+    async def get_project_timezone(self, project_id: str | None) -> str | None:
+        if project_id is None:
+            return None
+        project = await self._session.get(Project, project_id)
+        return project.timezone if project is not None else None
 
     async def get_user_github_token(self, user_id: str | None) -> str | None:
         if user_id is None:

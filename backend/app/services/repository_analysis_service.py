@@ -21,13 +21,18 @@ from app.services.metrics.api_metrics import (
     calculate_team_engagement,
     fetch_github_activity_logins,
     calculate_pr_first_response_time,
+    calculate_github_issues_contribution,
+    calculate_pull_request_flow,
+    calculate_github_actions_ci,
 )
+from app.services.metrics.contribution_rating import build_developer_ratings
 from app.services.metrics.git_metrics import (
     calculate_changes_volume_distribution,
     calculate_commit_messages_quality,
     calculate_deadline_activity,
     calculate_repository_cleanliness,
     calculate_work_regularity,
+    calculate_git_history_signals,
 )
 from app.services.metrics.repo_files_metrics import calculate_readme_completeness
 
@@ -60,6 +65,9 @@ class RepositoryAnalysisService:
 
         if github_token is None and analysis.user_id:
             github_token = await self._analyses.get_user_github_token(analysis.user_id)
+        timezone_name = analysis.timezone or await self._analyses.get_project_timezone(
+            analysis.project_id
+        ) or "UTC"
         if analysis.sprint_id:
             sprint = await self._analyses.get_sprint(analysis.sprint_id)
             if sprint is not None:
@@ -73,6 +81,7 @@ class RepositoryAnalysisService:
                 sprint_start,
                 sprint_end,
                 team_members,
+                timezone_name,
             )
             analysis.metrics_result = metrics.model_dump(mode="json")
             analysis.status = AnalysisStatus.COMPLETED
@@ -96,12 +105,15 @@ class RepositoryAnalysisService:
         sprint_start: datetime | None,
         sprint_end: datetime | None,
         team_members: list[dict] | None,
+        timezone_name: str,
     ) -> RepositoryMetrics:
         clone_url = build_authenticated_url(repo_url, github_token)
         local_task = asyncio.to_thread(
             with_cloned_repository,
             clone_url,
-            lambda path: _analyze_local_repository(path, sprint_start, sprint_end),
+            lambda path: _analyze_local_repository(
+                path, sprint_start, sprint_end, timezone_name
+            ),
         )
         activity_task = fetch_github_activity_logins(
             repo_url, github_token, sprint_start, sprint_end
@@ -113,6 +125,15 @@ class RepositoryAnalysisService:
         review_task = calculate_mutual_pr_review(
             repo_url, github_token, sprint_start, sprint_end, team_members
         )
+        issues_task = calculate_github_issues_contribution(
+            repo_url, github_token, sprint_start, sprint_end
+        )
+        pr_flow_task = calculate_pull_request_flow(
+            repo_url, github_token, sprint_start, sprint_end
+        )
+        ci_task = calculate_github_actions_ci(
+            repo_url, github_token, sprint_start, sprint_end
+        )
 
         outcomes = await asyncio.gather(
             local_task,
@@ -120,9 +141,12 @@ class RepositoryAnalysisService:
             stale_task,
             response_task,
             review_task,
+            issues_task,
+            pr_flow_task,
+            ci_task,
             return_exceptions=True,
         )
-        git_result, activity, stale, response, reviews = outcomes
+        git_result, activity, stale, response, reviews, issues, pr_flow, ci = outcomes
         if isinstance(git_result, BaseException):
             raise git_result
 
@@ -132,6 +156,9 @@ class RepositoryAnalysisService:
             "stale branches": stale,
             "PR first response time": response,
             "mutual PR review": reviews,
+            "GitHub Issues contribution": issues,
+            "PR flow": pr_flow,
+            "GitHub Actions CI": ci,
         }
         for metric_name, result in optional_results.items():
             if isinstance(result, BaseException):
@@ -147,13 +174,28 @@ class RepositoryAnalysisService:
             if not isinstance(activity, BaseException)
             else None
         )
+        issues_result = None if isinstance(issues, BaseException) else issues
+        pr_flow_result = None if isinstance(pr_flow, BaseException) else pr_flow
+        reviews_result = None if isinstance(reviews, BaseException) else reviews
+        developer_ratings = build_developer_ratings(
+            issues_result,
+            pr_flow_result,
+            reviews_result,
+            sprint_start,
+            sprint_end,
+            team_members,
+        )
 
         return RepositoryMetrics.model_validate(
             {
                 "team_engagement": engagement,
                 "stale_branches": None if isinstance(stale, BaseException) else stale,
                 "pr_first_response_time": None if isinstance(response, BaseException) else response,
-                "mutual_pr_review": None if isinstance(reviews, BaseException) else reviews,
+                "mutual_pr_review": reviews_result,
+                "github_issues_contribution": issues_result,
+                "pull_request_flow": pr_flow_result,
+                "github_actions_ci": None if isinstance(ci, BaseException) else ci,
+                "developer_ratings": developer_ratings,
                 **git_metrics,
             }
         )
@@ -179,6 +221,7 @@ def _analyze_local_repository(
     repo_path: Path,
     sprint_start: datetime | None,
     sprint_end: datetime | None,
+    timezone_name: str = "UTC",
 ) -> tuple[dict, list[Commit]]:
     commits = list(
         Repository(
@@ -194,8 +237,13 @@ def _analyze_local_repository(
             "commits_quality": calculate_commit_messages_quality(commits),
             "repository_cleanliness": calculate_repository_cleanliness(commits),
             "readme_analyse": calculate_readme_completeness(repo_path),
-            "regularity_heatmap": calculate_work_regularity(commits),
-            "deadline_activity": calculate_deadline_activity(commits, sprint_end),
+            "regularity_heatmap": calculate_work_regularity(
+                commits, timezone_name=timezone_name
+            ),
+            "deadline_activity": calculate_deadline_activity(
+                commits, sprint_end, timezone_name=timezone_name
+            ),
+            "git_history_signals": calculate_git_history_signals(commits, repo_path),
         },
         commits,
     )

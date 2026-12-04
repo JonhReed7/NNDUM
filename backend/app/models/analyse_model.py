@@ -29,6 +29,7 @@ class Analyse(Base):
         ForeignKey("sprints.id", ondelete="SET NULL"), nullable=True, index=True
     )
     repo_url: Mapped[str] = mapped_column(String, nullable=False)
+    timezone: Mapped[str | None] = mapped_column(String, nullable=True)
     status: Mapped[AnalysisStatus] = mapped_column(
         Enum(AnalysisStatus, name="AnalysisStatus"),
         default=AnalysisStatus.PENDING,
