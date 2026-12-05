@@ -39,6 +39,7 @@ export function App({ oauthCallback }) {
   const [sessionError, setSessionError] = useState('');
   const [callbackError, setCallbackError] = useState(oauthCallback?.error);
   const [callbackPending, setCallbackPending] = useState(Boolean(oauthCallback?.code));
+  const [linked, setLinked] = useState(false);
   const oauthExchange = useRef(null);
   const page = !session && !demo && route.name !== 'register' ? 'login' : route.name;
 
@@ -77,12 +78,15 @@ export function App({ oauthCallback }) {
   useEffect(() => {
     if (!oauthCallback?.code) return;
     // The provider code is single-use, including during StrictMode's second effect setup.
-    oauthExchange.current ??= completeOAuth(oauthCallback.provider, oauthCallback.code);
+    oauthExchange.current ??= completeOAuth(oauthCallback);
     let active = true;
     async function finishCallback() {
       try {
         const nextSession = await oauthExchange.current;
-        if (active) finishAuth(nextSession, oauthCallback.remember);
+        if (active) {
+          finishAuth(nextSession, oauthCallback.remember);
+          if (oauthCallback.mode === 'link') setLinked(true);
+        }
       } catch (error) {
         if (active) setCallbackError(error.message);
       } finally {
@@ -122,7 +126,7 @@ export function App({ oauthCallback }) {
 
   const authPageProps = {
     callbackPending,
-    callbackError: (oauthCallback?.mode === page && callbackError) || sessionError,
+    callbackError: ((oauthCallback?.mode === page || oauthCallback?.mode === 'link') && callbackError) || sessionError,
   };
   if (page === 'register') return <RegisterPage onSubmit={handleRegister} {...authPageProps} />;
   if (page === 'login') {
@@ -140,6 +144,9 @@ export function App({ oauthCallback }) {
       demo={demo}
       navigate={navigate}
       onLogout={handleLogout}
+      oauthFeedback={oauthCallback?.mode === 'link' && route.name === 'home' ? {
+        error: callbackError, pending: callbackPending, linked,
+      } : null}
     />
   );
 }

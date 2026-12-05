@@ -8,10 +8,15 @@ x-backend: &backend
     JWT_ALGORITHM: ${JWT_ALGORITHM:-HS256}
     GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-local-placeholder}
     GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-local-placeholder}
+    GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://127.0.0.1:5173/auth/google}
     GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-local-placeholder}
     GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-local-placeholder}
+    GITHUB_TOKEN_KEY: ${GITHUB_TOKEN_KEY:-}
+    GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-http://127.0.0.1:5173/auth/github}
     CELERY_BROKER_URL: redis://redis:6379/0
     CELERY_RESULT_BACKEND: redis://redis:6379/1
+    OAUTH_STATE_REDIS_URL: redis://redis:6379/2
+    ANALYSIS_TIME_LIMIT: ${ANALYSIS_TIME_LIMIT:-1800}
 
 x-backend-dependencies: &backend-dependencies
   migrate:

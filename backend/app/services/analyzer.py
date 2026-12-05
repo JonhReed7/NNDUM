@@ -12,6 +12,9 @@ async def run_repository_analysis(
     sprint_start: datetime | None = None,
     sprint_end: datetime | None = None,
     team_members: list[dict] | None = None,
+    *,
+    task_id: str | None = None,
+    redelivered: bool = False,
 ) -> None:
     async with AsyncSessionLocal() as session:
         await RepositoryAnalysisService(session).run(
@@ -20,4 +23,6 @@ async def run_repository_analysis(
             sprint_start=sprint_start,
             sprint_end=sprint_end,
             team_members=team_members,
+            task_id=task_id,
+            redelivered=redelivered,
         )

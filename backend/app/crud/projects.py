@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import AwareDatetime
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +19,7 @@ from app.schemas.sprint_schemas import SprintCreate, SprintRead
 project_router = APIRouter(prefix="/projects", tags=["Projects"])
 
 
-async def _get_project_for_user(
+async def get_project_for_user(
     db: AsyncSession, project_id: str, user: User
 ) -> Project:
     project = await db.scalar(
@@ -70,8 +71,8 @@ async def list_projects(
     search: str | None = Query(default=None, max_length=160),
     team_id: str | None = None,
     analysis_status: AnalysisStatus | None = None,
-    created_from: datetime | None = None,
-    created_to: datetime | None = None,
+    created_from: AwareDatetime | None = None,
+    created_to: AwareDatetime | None = None,
     sort: str = Query(default="created_at", pattern="^(created_at|name)$"),
     order: str = Query(default="desc", pattern="^(asc|desc)$"),
     limit: int = Query(default=20, ge=1, le=100),
@@ -105,7 +106,7 @@ async def list_projects(
         )
         query = query.where(latest_status == analysis_status)
     sort_column = Project.name if sort == "name" else Project.created_at
-    query = query.order_by(sort_column.asc() if order == "asc" else sort_column.desc())
+    query = query.order_by(sort_column.asc() if order == "asc" else sort_column.desc(), Project.id)
     return (await db.scalars(query.offset(offset).limit(limit))).all()
 
 
@@ -115,7 +116,7 @@ async def get_project(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    return await _get_project_for_user(db, project_id, user)
+    return await get_project_for_user(db, project_id, user)
 
 
 @project_router.patch("/{project_id}", response_model=ProjectRead)
@@ -125,7 +126,7 @@ async def update_project(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = await _get_project_for_user(db, project_id, user)
+    project = await get_project_for_user(db, project_id, user)
     team = await db.get(Team, project.team_id)
     if team.owner_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can update projects")
@@ -145,7 +146,7 @@ async def delete_project(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = await _get_project_for_user(db, project_id, user)
+    project = await get_project_for_user(db, project_id, user)
     team = await db.get(Team, project.team_id)
     if team.owner_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can delete projects")
@@ -158,7 +159,7 @@ async def list_project_sprints(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    await _get_project_for_user(db, project_id, user)
+    await get_project_for_user(db, project_id, user)
     result = await db.scalars(
         select(Sprint).where(Sprint.project_id == project_id).order_by(Sprint.start_date.desc())
     )
@@ -176,7 +177,7 @@ async def create_project_sprint(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    project = await _get_project_for_user(db, project_id, user)
+    project = await get_project_for_user(db, project_id, user)
     team = await db.get(Team, project.team_id)
     if team.owner_id != user.id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can manage sprints")

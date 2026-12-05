@@ -1,7 +1,4 @@
-const local = ['127.0.0.1', 'localhost', '[::1]'].includes(window.location.hostname);
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL?.trim() || (local ? 'http://127.0.0.1:8000' : 'https://nndum.onrender.com')
-).replace(/\/+$/, '');
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL?.trim() || '/api').replace(/\/+$/, '');
 
 const AUTH_STORAGE_KEY = 'devpulse.auth';
 const AUTH_STORAGES = ['sessionStorage', 'localStorage'];
@@ -30,6 +27,14 @@ function isExpiredToken(token) {
 }
 
 function getErrorMessage(action, status, detail) {
+  if (status === 503 && action.endsWith('/url') && detail === 'OAuth provider is not configured') {
+    return 'Вход через этот сервис не настроен.';
+  }
+  if (status === 409 && action.endsWith('/callback')) {
+    return detail === 'Sign in to your account and connect this provider in profile settings'
+      ? 'Войдите в существующий аккаунт и подключите этот сервис в настройках профиля.'
+      : 'Этот способ входа уже связан с аккаунтом.';
+  }
   if (status >= 500) return 'Сервис временно недоступен. Попробуйте позже.';
   if (action.endsWith('/url')) return 'Не удалось начать вход через OAuth. Попробуйте ещё раз.';
   if (action.endsWith('/callback')) return 'Не удалось подтвердить вход через OAuth. Начните вход заново.';
@@ -44,12 +49,12 @@ function getErrorMessage(action, status, detail) {
     : 'Не удалось зарегистрироваться. Попробуйте ещё раз.';
 }
 
-async function requestAuthData(action, options) {
+async function requestAuthData(action, options, query = '') {
   let response;
   let data;
 
   try {
-    response = await fetch(`${API_BASE_URL}/auth/${action}`, options);
+    response = await fetch(`${API_BASE_URL}/auth/${action}${query}`, options);
     data = await response.json().catch((error) => {
       if (error instanceof SyntaxError) return null;
       throw error;
@@ -66,10 +71,10 @@ async function requestAuthData(action, options) {
   return data;
 }
 
-async function requestAuth(action, credentials, signal) {
+async function requestAuth(action, credentials, signal, authorization = {}) {
   const data = await requestAuthData(action, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authorization },
     body: JSON.stringify(credentials),
     signal,
   });
@@ -78,11 +83,11 @@ async function requestAuth(action, credentials, signal) {
     throw new Error('Сервер вернул неполные данные для входа. Попробуйте ещё раз.');
   }
 
-  const { id, email, first_name, last_name, username, has_github_connected } = data.user;
+  const { id, email, first_name, last_name, username, has_github_connected, has_google_connected } = data.user;
   return {
     access_token: data.access_token,
     token_type: data.token_type ?? 'bearer',
-    user: { id, email, first_name, last_name, username, has_github_connected },
+    user: { id, email, first_name, last_name, username, has_github_connected, has_google_connected },
   };
 }
 
@@ -101,13 +106,31 @@ function oauthAction(provider, action) {
   return `${provider}/${action}`;
 }
 
-export async function getOAuthUrl(provider, signal) {
-  const data = await requestAuthData(oauthAction(provider, 'url'), { redirect: 'error', signal });
+function linkAuthorization(link) {
+  if (!link) return {};
+  const token = getAuthSession()?.access_token;
+  if (!token) throw new Error('Войдите в аккаунт, чтобы подключить этот способ входа.');
+  return { Authorization: `Bearer ${token}` };
+}
+
+export async function getOAuthUrl(provider, signal, link) {
+  const data = await requestAuthData(oauthAction(provider, 'url'), {
+    redirect: 'error', signal, headers: linkAuthorization(link),
+  }, link ? '?link=true' : '');
   return data?.url;
 }
 
-export async function completeOAuth(provider, code, signal) {
-  return requestAuth(oauthAction(provider, 'callback'), { code }, signal);
+export async function completeOAuth({ provider, code, state, mode }, signal) {
+  return requestAuth(oauthAction(provider, 'callback'), { code, state }, signal, linkAuthorization(mode === 'link'));
+}
+
+export function isAuthSessionRemembered() {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(AUTH_STORAGE_KEY));
+    return Boolean(saved?.access_token && saved.access_token === getAuthSession()?.access_token);
+  } catch {
+    return false;
+  }
 }
 
 export function getAuthSession() {
@@ -166,10 +189,15 @@ const workspaceErrors = {
 function workspaceError(status, detail) {
   if (status === 401) return 'Сессия истекла. Войдите снова.';
   if (status === 403) return 'У вас нет прав на это действие.';
-  if (status === 422) return 'Проверьте значения полей формы.';
   if (typeof detail === 'string') {
     if (Object.hasOwn(workspaceErrors, detail)) return workspaceErrors[detail];
     if (/[а-яё]/i.test(detail)) return detail;
+  }
+  if (status === 422) {
+    const repositoryError = Array.isArray(detail) && detail.find((item) => item.loc?.at(-1) === 'repo_url');
+    return repositoryError
+      ? 'Укажите HTTPS-ссылку на репозиторий GitHub, GitLab или Bitbucket.'
+      : 'Проверьте значения полей формы.';
   }
   if (status === 404) return 'Запрошенные данные не найдены.';
   if (status === 409) return 'Действие недоступно для текущего состояния записи. Обновите страницу.';

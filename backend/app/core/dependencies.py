@@ -8,13 +8,15 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.models.user_model import User
 
-security = HTTPBearer()
+security = HTTPBearer(auto_error=False)
 
 
-async def get_current_user(
-    credentials: HTTPAuthorizationCredentials = Depends(security),
+async def get_optional_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: AsyncSession = Depends(get_db),
-) -> User:
+) -> User | None:
+    if credentials is None:
+        return None
     token = credentials.credentials
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -40,4 +42,12 @@ async def get_current_user(
     if user is None:
         raise credentials_exception
 
+    return user
+
+
+async def get_current_user(user: User | None = Depends(get_optional_user)) -> User:
+    if user is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Authentication required", headers={"WWW-Authenticate": "Bearer"}
+        )
     return user

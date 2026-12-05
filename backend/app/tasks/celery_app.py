@@ -17,6 +17,8 @@ celery_app.conf.update(
     task_acks_late=True,
     worker_prefetch_multiplier=1,
     broker_connection_retry_on_startup=True,
+    broker_transport_options={"visibility_timeout": max(3600, settings.ANALYSIS_TIME_LIMIT + 120)},
+    worker_cancel_long_running_tasks_on_connection_loss=True,
     timezone="UTC",
     enable_utc=True,
 )

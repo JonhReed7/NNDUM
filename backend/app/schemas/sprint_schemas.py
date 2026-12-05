@@ -1,12 +1,14 @@
 ﻿from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Annotated
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, StringConstraints, model_validator
 
 
 class SprintCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    start_date: datetime
-    end_date: datetime
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    start_date: AwareDatetime
+    end_date: AwareDatetime
 
     @model_validator(mode="after")
     def validate_dates(self):

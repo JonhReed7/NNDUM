@@ -78,7 +78,7 @@ function useHistory(enabled, page, refresh) {
   return history?.page === page ? history : {};
 }
 
-export function WorkspaceApp({ route, user, demo, navigate, onLogout }) {
+export function WorkspaceApp({ route, user, demo, navigate, onLogout, oauthFeedback }) {
   const [profile, setProfile] = useState(user);
   const [demoTeams, setDemoTeams] = useState(initialTeams);
   const [demoAnalysis, setDemoAnalysis] = useState(defaultAnalysis);
@@ -118,7 +118,7 @@ export function WorkspaceApp({ route, user, demo, navigate, onLogout }) {
         // The signed-in profile still supplies the identity while the server is unavailable.
       });
     return () => controller.abort();
-  }, [demo]);
+  }, [demo, user]);
 
   useEffect(() => {
     if (!result?.project_id || !result.sprint_id) return;
@@ -281,7 +281,7 @@ export function WorkspaceApp({ route, user, demo, navigate, onLogout }) {
       repository={result?.repo_url}
       error={resultError || (retry?.id === analysisId ? retry.error : undefined)}
       pending={retry?.id === analysisId && retry.pending}
-      onRetry={retryCurrent}
+      onRetry={result && result.user_id === user?.id ? retryCurrent : undefined}
       onRefresh={refreshAnalysis}
     />;
   } else if (route.name === 'dashboard') {
@@ -305,6 +305,9 @@ export function WorkspaceApp({ route, user, demo, navigate, onLogout }) {
         onNameChange={saveName}
         onLogout={onLogout}
       >
+        {oauthFeedback?.error && <p className="workspace-error" role="alert">{oauthFeedback.error}</p>}
+        {oauthFeedback?.pending && <p role="status">Подключаем аккаунт…</p>}
+        {oauthFeedback?.linked && <p role="status">Способ входа подключён.</p>}
         {content}
       </WorkspaceLayout>
       {hasResult && ['dashboard', 'report'].includes(route.name) && (

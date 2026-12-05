@@ -22,6 +22,9 @@ class User(Base):
     username: Mapped[str] = mapped_column(nullable=False)
     email: Mapped[str | None] = mapped_column(unique=True, nullable=True)
     github_access_token: Mapped[str | None] = mapped_column(nullable=True)
+    github_user_id: Mapped[str | None] = mapped_column(unique=True, nullable=True)
+    google_subject: Mapped[str | None] = mapped_column(unique=True, nullable=True)
+
     hashed_password: Mapped[str | None] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -37,3 +40,11 @@ class User(Base):
 
     owned_teams: Mapped[list["Team"]] = relationship(back_populates="owner")
     team_memberships: Mapped[list["TeamMember"]] = relationship(back_populates="user")
+
+    @property
+    def has_github_connected(self) -> bool:
+        return bool(self.github_user_id and self.github_access_token)
+
+    @property
+    def has_google_connected(self) -> bool:
+        return bool(self.google_subject)

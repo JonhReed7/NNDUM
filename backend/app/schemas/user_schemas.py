@@ -1,4 +1,4 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, computed_field
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
 
 class CredentialBase(BaseModel):
@@ -17,7 +17,8 @@ class UserLogin(CredentialBase):
 
 
 class OAuthCodeRequest(BaseModel):
-    code: str = Field(min_length=1)
+    code: str = Field(min_length=1, max_length=2048)
+    state: str = Field(pattern=r"^[A-Za-z0-9_-]{43}$")
 
 
 class UserRead(BaseModel):
@@ -28,12 +29,8 @@ class UserRead(BaseModel):
     first_name: str | None = None
     last_name: str | None = None
     username: str | None = None
-    github_access_token: str | None = Field(default=None, exclude=True)
-
-    @computed_field
-    @property
-    def has_github_connected(self) -> bool:
-        return bool(self.github_access_token)
+    has_github_connected: bool = False
+    has_google_connected: bool = False
 
 
 class UserProfileUpdate(BaseModel):

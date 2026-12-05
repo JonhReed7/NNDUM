@@ -72,7 +72,7 @@ export function AnalysisStatusPage({ result, repository, error, pending, onRetry
         )}
         <div className="history-actions">
           {error && <WorkspaceButton secondary onClick={onRefresh}>Обновить</WorkspaceButton>}
-          {status === 'failed' && result.can_retry && (
+          {status === 'failed' && onRetry && (
             <WorkspaceButton disabled={pending} onClick={onRetry}>{pending ? 'Повторный запуск…' : 'Повторить анализ'}</WorkspaceButton>
           )}
         </div>

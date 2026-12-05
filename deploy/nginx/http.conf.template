@@ -1,0 +1,20 @@
+include /etc/nginx/devpulse/log.conf;
+
+server {
+    listen 80 default_server;
+    server_name _;
+    access_log off;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name ${DEPLOY_DOMAIN};
+    access_log /var/log/nginx/access.log devpulse;
+
+    include /etc/nginx/devpulse/acme.conf;
+
+    location / {
+        return 503;
+    }
+}

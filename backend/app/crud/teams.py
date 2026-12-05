@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.dependencies import get_current_user
@@ -38,6 +39,13 @@ async def _require_owner(team: Team, user: User) -> None:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can do this")
 
 
+async def _flush_team_name(db: AsyncSession) -> None:
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Команда с таким названием уже существует.") from exc
+
+
 @team_router.post("", response_model=TeamRead, status_code=status.HTTP_201_CREATED)
 async def create_team(
     payload: TeamCreate,
@@ -46,7 +54,7 @@ async def create_team(
 ):
     team = Team(name=payload.name.strip(), owner_id=user.id)
     db.add(team)
-    await db.flush()
+    await _flush_team_name(db)
     return team
 
 
@@ -72,7 +80,7 @@ async def list_teams(
     if search:
         query = query.where(Team.name.ilike(f"%{search.strip()}%"))
     sort_column = Team.name if sort == "name" else Team.created_at
-    query = query.order_by(sort_column.asc() if order == "asc" else sort_column.desc())
+    query = query.order_by(sort_column.asc() if order == "asc" else sort_column.desc(), Team.id)
     result = await db.scalars(query.offset(offset).limit(limit).distinct())
     return result.all()
 
@@ -96,7 +104,7 @@ async def update_team(
     team = await _get_team_for_user(db, team_id, user)
     await _require_owner(team, user)
     team.name = payload.name.strip()
-    await db.flush()
+    await _flush_team_name(db)
     return team
 
 
@@ -139,6 +147,10 @@ async def add_team_member(
     member_user = await db.get(User, payload.user_id)
     if member_user is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
+    if member_user.id == team.owner_id:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Владелец уже входит в команду.")
+    if not await db.scalar(select(Team.id).where(Team.id == team_id).with_for_update()):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Team not found")
     existing = await db.scalar(
         select(TeamMember).where(
             TeamMember.team_id == team_id, TeamMember.user_id == payload.user_id

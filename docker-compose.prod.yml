@@ -1,0 +1,190 @@
+name: nndum-prod
+
+x-logging: &logging
+  driver: local
+  options:
+    max-size: "5m"
+    max-file: "3"
+
+x-backend: &backend
+  build: ./backend
+  image: nndum-backend:local
+  user: "10001:10001"
+  logging: *logging
+
+x-backend-environment: &backend-environment
+  DATABASE_URL: postgresql+asyncpg://devpulse:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}@postgres:5432/devpulse
+  JWT_SECRET: ""
+  JWT_ALGORITHM: HS256
+  GOOGLE_CLIENT_ID: ""
+  GOOGLE_CLIENT_SECRET: ""
+  GITHUB_CLIENT_ID: ""
+  GITHUB_CLIENT_SECRET: ""
+
+x-task-environment: &task-environment
+  <<: *backend-environment
+  CELERY_BROKER_URL: redis://redis:6379/0
+  CELERY_RESULT_BACKEND: redis://redis:6379/1
+  ANALYSIS_TIME_LIMIT: ${ANALYSIS_TIME_LIMIT:-1800}
+
+services:
+  nginx:
+    image: nginx:stable-alpine
+    command: ["/bin/sh", "/etc/nginx/devpulse/start.sh"]
+    environment:
+      DEPLOY_DOMAIN: ${DEPLOY_DOMAIN:?Set DEPLOY_DOMAIN in .env.production}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/nginx:/etc/nginx/devpulse:ro
+      - acme_webroot:/var/www/certbot:ro
+      - certificates:/etc/letsencrypt:ro
+    networks:
+      ingress: {}
+      web: {}
+      proxy:
+        ipv4_address: 172.30.219.2
+    mem_limit: 64m
+    logging: *logging
+    restart: unless-stopped
+
+  frontend:
+    build: ./frontend
+    image: nndum-frontend:local
+    networks: [web]
+    mem_limit: 48m
+    logging: *logging
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=30"]
+    environment:
+      POSTGRES_USER: devpulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.production}
+      POSTGRES_DB: devpulse
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks: [database]
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    mem_limit: 256m
+    logging: *logging
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    networks: [queue]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 128m
+    logging: *logging
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: ["python", "-m", "alembic", "upgrade", "head"]
+    environment: *backend-environment
+    networks: [database]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 160m
+
+  api:
+    <<: *backend
+    command:
+      - uvicorn
+      - app.main:app
+      - --host=0.0.0.0
+      - --port=8000
+      - --root-path=/api
+      - --proxy-headers
+      - --forwarded-allow-ips=172.30.219.2
+      - --no-access-log
+    environment:
+      <<: *task-environment
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env.production}
+      OAUTH_STATE_REDIS_URL: redis://redis:6379/2
+      CORS_ORIGINS: "[]"
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: https://${DEPLOY_DOMAIN}/auth/google
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_TOKEN_KEY: ${GITHUB_TOKEN_KEY:-}
+      GITHUB_REDIRECT_URI: https://${DEPLOY_DOMAIN}/auth/github
+    networks: [proxy, database, queue, outbound]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/health', timeout=2).close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+    mem_limit: 320m
+    restart: unless-stopped
+
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.tasks.celery_app:celery_app", "worker", "--loglevel=INFO", "--concurrency=1"]
+    environment:
+      <<: *task-environment
+      GITHUB_TOKEN_KEY: ${GITHUB_TOKEN_KEY:-}
+    networks: [database, queue, outbound]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", 'celery -A app.tasks.celery_app:celery_app inspect --timeout=5 --destination="celery@$$HOSTNAME" ping']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    stop_grace_period: 2m
+    cpus: 1.0
+    mem_limit: 576m
+    restart: unless-stopped
+
+  certbot:
+    image: certbot/certbot:latest
+    profiles: [tls]
+    volumes:
+      - acme_webroot:/var/www/certbot
+      - certificates:/etc/letsencrypt
+    networks: [ingress]
+    mem_limit: 160m
+    logging: *logging
+
+networks:
+  ingress:
+  web:
+    internal: true
+  proxy:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.219.0/28
+  database:
+    internal: true
+  queue:
+    internal: true
+  outbound:
+
+volumes:
+  postgres_data:
+  redis_data:
+  acme_webroot:
+  certificates:

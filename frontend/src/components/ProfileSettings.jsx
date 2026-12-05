@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Modal, WorkspaceButton } from './WorkspaceUI.jsx';
+import { startOAuth } from '../services/oauth.js';
 
 export function ProfileSettings({ profile, demo, userName, onSave, onClose }) {
   const [pending, setPending] = useState(false);
@@ -7,6 +8,22 @@ export function ProfileSettings({ profile, demo, userName, onSave, onClose }) {
   const request = useRef(null);
 
   useEffect(() => () => request.current?.abort(), []);
+
+  async function connect(provider) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    setError('');
+    try {
+      await startOAuth(provider, 'link', false, controller.signal);
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(failure.message);
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+      request.current = null;
+    }
+  }
 
   async function submit(event) {
     event.preventDefault();
@@ -50,6 +67,14 @@ export function ProfileSettings({ profile, demo, userName, onSave, onClose }) {
               <input readOnly value={profile?.id ?? ''} onFocus={(event) => event.currentTarget.select()} />
             </label>
             <p className="dialog-note">Передайте этот ID владельцу команды, чтобы он добавил вас.</p>
+            <div className="profile-details">
+              <WorkspaceButton type="button" disabled={pending} onClick={() => connect('github')}>
+                {profile?.has_github_connected ? 'Переподключить GitHub' : 'Подключить GitHub'}
+              </WorkspaceButton>
+              <WorkspaceButton type="button" disabled={pending} onClick={() => connect('google')}>
+                {profile?.has_google_connected ? 'Переподключить Google' : 'Подключить Google'}
+              </WorkspaceButton>
+            </div>
           </>
         )}
         {error && <p className="workspace-error" role="alert">{error}</p>}

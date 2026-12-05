@@ -19,7 +19,7 @@ export function SaveAnalysisProject({ analysis, teams = [], userId, onSaved }) {
 
   useEffect(() => () => request.current?.abort(), []);
 
-  if (result?.status !== 'completed' || result.project_id || !userId) return null;
+  if (result?.status !== 'completed' || result.project_id || result.user_id !== userId) return null;
   if (savedProject) {
     return <a href={'#/project?id=' + encodeURIComponent(savedProject.id)}>Открыть сохранённый проект</a>;
   }

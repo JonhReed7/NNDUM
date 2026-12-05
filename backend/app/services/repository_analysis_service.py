@@ -1,16 +1,14 @@
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime
 from pathlib import Path
 
 import httpx
 from pydriller import Commit, Repository
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infrastructure.repository_checkout import (
-    build_authenticated_url,
-    with_cloned_repository,
-)
+from app.core.repository_urls import GITHUB_HOST, normalize_repository_url
+from app.infrastructure.repository_checkout import with_cloned_repository
 from app.models.analyse_model import AnalysisStatus
 from app.models.sprint_model import Sprint
 from app.repositories.analysis_repository import AnalysisRepository
@@ -50,8 +48,11 @@ class RepositoryAnalysisService:
         sprint_start: datetime | None = None,
         sprint_end: datetime | None = None,
         team_members: list[dict] | None = None,
+        *,
+        task_id: str | None = None,
+        redelivered: bool = False,
     ) -> None:
-        claimed = await self._analyses.claim_for_processing(analysis_id)
+        claimed = await self._analyses.claim_for_processing(analysis_id, task_id, redelivered)
         if not claimed:
             logger.info(
                 "Skipping analysis %s: missing or status is not pending", analysis_id
@@ -63,40 +64,40 @@ class RepositoryAnalysisService:
             logger.error("Claimed analysis %s could not be loaded", analysis_id)
             return
 
-        if github_token is None and analysis.user_id:
-            github_token = await self._analyses.get_user_github_token(analysis.user_id)
-        timezone_name = analysis.timezone or await self._analyses.get_project_timezone(
-            analysis.project_id
-        ) or "UTC"
-        if analysis.sprint_id:
-            sprint = await self._analyses.get_sprint(analysis.sprint_id)
-            if sprint is not None:
-                sprint_start, sprint_end = sprint.start_date, sprint.end_date
-
         logger.info("Analysis %s started", analysis_id)
         try:
-            metrics = await self._collect_metrics(
+            if github_token is None and analysis.user_id:
+                github_token = await self._analyses.get_user_github_token(analysis.user_id)
+            timezone_name = analysis.timezone or await self._analyses.get_project_timezone(
+                analysis.project_id
+            ) or "UTC"
+            if analysis.sprint_id:
+                sprint = await self._analyses.get_sprint(analysis.sprint_id)
+                if sprint is not None:
+                    sprint_start, sprint_end = sprint.start_date, sprint.end_date
+
+            metrics, branch = await self._collect_metrics(
                 analysis.repo_url,
                 github_token,
                 sprint_start,
                 sprint_end,
                 team_members,
                 timezone_name,
+                analysis.branch,
             )
-            analysis.metrics_result = metrics.model_dump(mode="json")
-            analysis.status = AnalysisStatus.COMPLETED
-            analysis.error_message = None
-            logger.info("Analysis %s completed", analysis_id)
         except Exception as exc:
             logger.exception(
                 "Analysis %s failed with %s", analysis_id, type(exc).__name__
             )
-            analysis.status = AnalysisStatus.FAILED
-            analysis.error_message = _user_facing_error(exc)
-        finally:
-            analysis.completed_at = datetime.now(timezone.utc)
-            await self._analyses.save()
-            await self._analyses.commit()
+            await self._analyses.finish(
+                analysis_id, task_id, status=AnalysisStatus.FAILED, error_message=_user_facing_error(exc)
+            )
+            return
+        await self._analyses.finish(
+            analysis_id, task_id, status=AnalysisStatus.COMPLETED,
+            metrics_result=metrics.model_dump(mode="json"), branch=branch, error_message=None,
+        )
+        logger.info("Analysis %s completed", analysis_id)
 
     async def _collect_metrics(
         self,
@@ -106,51 +107,37 @@ class RepositoryAnalysisService:
         sprint_end: datetime | None,
         team_members: list[dict] | None,
         timezone_name: str,
-    ) -> RepositoryMetrics:
-        clone_url = build_authenticated_url(repo_url, github_token)
+        branch: str | None,
+    ) -> tuple[RepositoryMetrics, str | None]:
+        repo_url = normalize_repository_url(repo_url)
         local_task = asyncio.to_thread(
             with_cloned_repository,
-            clone_url,
+            repo_url,
             lambda path: _analyze_local_repository(
                 path, sprint_start, sprint_end, timezone_name
             ),
+            branch=branch,
+            github_token=github_token,
         )
-        activity_task = fetch_github_activity_logins(
-            repo_url, github_token, sprint_start, sprint_end
-        )
-        stale_task = calculate_stale_branches(repo_url, github_token, 14)
-        response_task = calculate_pr_first_response_time(
-            repo_url, github_token, sprint_start, sprint_end
-        )
-        review_task = calculate_mutual_pr_review(
-            repo_url, github_token, sprint_start, sprint_end, team_members
-        )
-        issues_task = calculate_github_issues_contribution(
-            repo_url, github_token, sprint_start, sprint_end
-        )
-        pr_flow_task = calculate_pull_request_flow(
-            repo_url, github_token, sprint_start, sprint_end
-        )
-        ci_task = calculate_github_actions_ci(
-            repo_url, github_token, sprint_start, sprint_end
-        )
-
-        outcomes = await asyncio.gather(
-            local_task,
-            activity_task,
-            stale_task,
-            response_task,
-            review_task,
-            issues_task,
-            pr_flow_task,
-            ci_task,
-            return_exceptions=True,
-        )
-        git_result, activity, stale, response, reviews, issues, pr_flow, ci = outcomes
+        if repo_url.startswith(f"https://{GITHUB_HOST}/"):
+            git_result, activity, stale, response, reviews, issues, pr_flow, ci = await asyncio.gather(
+                local_task,
+                fetch_github_activity_logins(repo_url, github_token, sprint_start, sprint_end),
+                calculate_stale_branches(repo_url, github_token, 14),
+                calculate_pr_first_response_time(repo_url, github_token, sprint_start, sprint_end),
+                calculate_mutual_pr_review(repo_url, github_token, sprint_start, sprint_end, team_members),
+                calculate_github_issues_contribution(repo_url, github_token, sprint_start, sprint_end),
+                calculate_pull_request_flow(repo_url, github_token, sprint_start, sprint_end),
+                calculate_github_actions_ci(repo_url, github_token, sprint_start, sprint_end),
+                return_exceptions=True,
+            )
+        else:
+            git_result = await local_task
+            activity = stale = response = reviews = issues = pr_flow = ci = None
         if isinstance(git_result, BaseException):
             raise git_result
 
-        git_metrics, commits = git_result
+        (git_metrics, commits), checked_out_branch = git_result
         optional_results = {
             "GitHub activity/engagement": activity,
             "stale branches": stale,
@@ -171,7 +158,7 @@ class RepositoryAnalysisService:
 
         engagement = (
             calculate_team_engagement(commits, activity, team_members)
-            if not isinstance(activity, BaseException)
+            if activity is not None and not isinstance(activity, BaseException)
             else None
         )
         issues_result = None if isinstance(issues, BaseException) else issues
@@ -198,7 +185,7 @@ class RepositoryAnalysisService:
                 "developer_ratings": developer_ratings,
                 **git_metrics,
             }
-        )
+        ), checked_out_branch
 
 
 def _user_facing_error(exc: Exception) -> str:

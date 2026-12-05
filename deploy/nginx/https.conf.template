@@ -1,0 +1,71 @@
+include /etc/nginx/devpulse/log.conf;
+
+resolver 127.0.0.11 valid=10s ipv6=off;
+
+upstream devpulse_api {
+    zone devpulse_api 64k;
+    server api:8000 resolve;
+}
+
+upstream devpulse_frontend {
+    zone devpulse_frontend 64k;
+    server frontend:80 resolve;
+}
+
+server {
+    listen 80 default_server;
+    server_name _;
+    access_log off;
+    return 444;
+}
+
+server {
+    listen 80;
+    server_name ${DEPLOY_DOMAIN};
+    access_log /var/log/nginx/access.log devpulse;
+
+    include /etc/nginx/devpulse/acme.conf;
+
+    location / {
+        return 308 https://${DEPLOY_DOMAIN}$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    server_name ${DEPLOY_DOMAIN};
+    access_log /var/log/nginx/access.log devpulse;
+    add_header Referrer-Policy "no-referrer" always;
+
+    ssl_certificate /etc/letsencrypt/live/${DEPLOY_DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DEPLOY_DOMAIN}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    if ($host != ${DEPLOY_DOMAIN}) {
+        return 421;
+    }
+
+    proxy_http_version 1.1;
+    proxy_set_header Connection "";
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_connect_timeout 5s;
+
+    location = /api {
+        return 308 /api/;
+    }
+
+    location /api/ {
+        proxy_pass http://devpulse_api/;
+    }
+
+    location ~ ^/auth/(google|github)(/callback)?/?$ {
+        error_log /dev/null;
+        proxy_pass http://devpulse_frontend;
+    }
+
+    location / {
+        proxy_pass http://devpulse_frontend;
+    }
+}

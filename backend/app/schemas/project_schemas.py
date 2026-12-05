@@ -1,15 +1,21 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
+from typing import Annotated
 
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+
+from app.core.repository_urls import RepositoryUrl
 from app.core.timezone_utils import normalize_timezone_name
+
+ProjectName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
+ProjectBranch = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
 
 
 class ProjectCreate(BaseModel):
     team_id: str
-    name: str = Field(min_length=1, max_length=160)
-    repo_url: HttpUrl
-    branch: str = Field(default="main", min_length=1, max_length=255)
+    name: ProjectName
+    repo_url: RepositoryUrl
+    branch: ProjectBranch = "main"
     timezone: str = Field(default="UTC", min_length=1, max_length=80)
 
     @field_validator("timezone")
@@ -19,10 +25,17 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=160)
-    repo_url: HttpUrl | None = None
-    branch: str | None = Field(default=None, min_length=1, max_length=255)
+    name: ProjectName | None = None
+    repo_url: RepositoryUrl | None = None
+    branch: ProjectBranch | None = None
     timezone: str | None = Field(default=None, min_length=1, max_length=80)
+
+    @field_validator("name", "repo_url", "branch", "timezone", mode="before")
+    @classmethod
+    def reject_null_update(cls, value):
+        if value is None:
+            raise ValueError("Project fields cannot be null")
+        return value
 
     @field_validator("timezone")
     @classmethod

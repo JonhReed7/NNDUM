@@ -26,7 +26,7 @@ export function LoginPage({ onSubmit, onPasswordReset, onDemo, callbackError, ca
         </div>
         <div className="login-options">
           <label className="checkbox-label"><input type="checkbox" name="remember" />Запомнить меня</label>
-          <button className="text-link" type="button" onClick={onPasswordReset}>Забыли пароль?</button>
+          {onPasswordReset && <button className="text-link" type="button" onClick={onPasswordReset}>Забыли пароль?</button>}
         </div>
         <AuthActions mode="login" error={error} pending={callbackPending ? 'callback' : pending} submit={submit} />
       </form>

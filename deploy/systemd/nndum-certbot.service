@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew the DevPulse TLS certificate and reload Nginx
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/nndum
+ExecStart=/usr/bin/docker compose --env-file .env.production -f docker-compose.prod.yml run --rm --no-deps -T certbot renew --quiet
+ExecStart=/usr/bin/docker compose --env-file .env.production -f docker-compose.prod.yml exec -T nginx nginx -t
+ExecStart=/usr/bin/docker compose --env-file .env.production -f docker-compose.prod.yml exec -T nginx nginx -s reload

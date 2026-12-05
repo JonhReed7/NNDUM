@@ -173,7 +173,7 @@ function LiveAnalysis({ analysis, projects, onStart }) {
     setBusy(true);
     try {
       const result = await startAnalysis({
-        repo_url: repositoryUrl.trim(),
+        ...(!projectId && { repo_url: repositoryUrl.trim() }),
         ...(projectId && { project_id: projectId }),
         ...(sprintId && { sprint_id: sprintId }),
         ...(timezone.trim() && { timezone: timezone.trim() }),

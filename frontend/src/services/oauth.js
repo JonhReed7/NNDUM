@@ -1,4 +1,4 @@
-import { getOAuthUrl } from './api.js';
+import { getOAuthUrl, isAuthSessionRemembered } from './api.js';
 
 export { completeOAuth } from './api.js';
 
@@ -19,7 +19,7 @@ function callbackProvider(path, basePath) {
 }
 
 export async function startOAuth(provider, mode, remember, signal) {
-  const url = await getOAuthUrl(provider, signal);
+  const url = await getOAuthUrl(provider, signal, mode === 'link');
   let authorization;
   let callback;
 
@@ -46,20 +46,22 @@ export async function startOAuth(provider, mode, remember, signal) {
   }
 
   signal?.throwIfAborted();
-  const state = window.crypto.randomUUID();
+  const states = authorization.searchParams.getAll('state');
+  if (states.length !== 1 || !/^[A-Za-z0-9_-]{43}$/.test(states[0])) {
+    throw new Error('Сервер вернул некорректный запрос на вход.');
+  }
 
   try {
     window.sessionStorage.setItem(`devpulse.oauth.${provider}`, JSON.stringify({
-      state,
-      mode: mode === 'register' ? 'register' : 'login',
-      remember: Boolean(remember),
+      state: states[0],
+      mode,
+      remember: mode === 'link' ? isAuthSessionRemembered() : Boolean(remember),
       createdAt: Date.now(),
     }));
   } catch {
     throw new Error('Разрешите сайту сохранять данные в браузере и попробуйте войти снова.');
   }
 
-  authorization.searchParams.set('state', state);
   window.location.assign(authorization.href);
 }
 
@@ -76,7 +78,7 @@ export function consumeOAuthCallback() {
 
   try {
     const stored = JSON.parse(window.sessionStorage.getItem(key));
-    if (stored?.mode === 'register') mode = 'register';
+    if (['register', 'link'].includes(stored?.mode)) mode = stored.mode;
     if (states.length === 1 && states[0] && stored?.state === states[0]) {
       window.sessionStorage.removeItem(key);
       attempt = stored;
@@ -85,7 +87,7 @@ export function consumeOAuthCallback() {
     // A callback without readable, one-time state cannot be accepted.
   }
 
-  window.history.replaceState(window.history.state, '', `${basePath}#/${mode}`);
+  window.history.replaceState(window.history.state, '', `${basePath}#/${mode === 'link' ? 'home' : mode}`);
 
   if (!Number.isFinite(attempt?.createdAt) || Date.now() - attempt.createdAt > STATE_MAX_AGE) {
     return { mode, error: 'Не удалось проверить запрос на вход. Начните вход заново.' };
@@ -103,5 +105,5 @@ export function consumeOAuthCallback() {
     return { mode, error: 'Сервис авторизации не вернул код для входа. Попробуйте ещё раз.' };
   }
 
-  return { provider, mode, remember: attempt.remember === true, code: codes[0] };
+  return { provider, mode, remember: attempt.remember === true, code: codes[0], state: states[0] };
 }
