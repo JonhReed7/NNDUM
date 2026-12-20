@@ -19,6 +19,7 @@ class TeamMember(Base):
     user_id: Mapped[str] = mapped_column(ForeignKey('users.id'), nullable=False)
     role: Mapped[str]
     git_email: Mapped[str]
+    github_login: Mapped[str | None] = mapped_column(nullable=True)
 
     team: Mapped["Team"] = relationship(back_populates='members')
     user: Mapped["User"] = relationship(back_populates='team_memberships')

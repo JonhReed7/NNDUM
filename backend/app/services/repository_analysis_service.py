@@ -74,6 +74,9 @@ class RepositoryAnalysisService:
             if sprint is not None:
                 sprint_start, sprint_end = sprint.start_date, sprint.end_date
 
+        if team_members is None and analysis.project_id:
+            team_members = await self._analyses.get_project_team_members(analysis.project_id)
+
         logger.info("Analysis %s started", analysis_id)
         try:
             metrics = await self._collect_metrics(

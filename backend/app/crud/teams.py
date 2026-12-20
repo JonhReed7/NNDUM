@@ -151,6 +151,7 @@ async def add_team_member(
         user_id=payload.user_id,
         role=payload.role,
         git_email=payload.git_email,
+        github_login=payload.github_login,
     )
     db.add(member)
     await db.flush()
@@ -177,6 +178,8 @@ async def update_team_member(
     member.role = payload.role
     if payload.git_email is not None:
         member.git_email = payload.git_email
+    if "github_login" in payload.model_fields_set:
+        member.github_login = payload.github_login
     await db.flush()
     return member
 

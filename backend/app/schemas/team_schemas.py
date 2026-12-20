@@ -15,11 +15,13 @@ class TeamMemberCreate(BaseModel):
     user_id: str
     role: str = Field(default="member", min_length=1, max_length=40)
     git_email: str = Field(min_length=3, max_length=320)
+    github_login: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class TeamMemberUpdate(BaseModel):
     role: str = Field(min_length=1, max_length=40)
     git_email: str | None = Field(default=None, max_length=320)
+    github_login: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class TeamMemberRead(BaseModel):
@@ -29,6 +31,7 @@ class TeamMemberRead(BaseModel):
     user_id: str
     role: str
     git_email: str
+    github_login: str | None = None
 
 
 class TeamRead(BaseModel):

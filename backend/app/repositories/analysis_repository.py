@@ -44,6 +44,20 @@ class AnalysisRepository:
         project = await self._session.get(Project, project_id)
         return project.timezone if project is not None else None
 
+    async def get_project_team_members(self, project_id: str) -> list[dict]:
+        project = await self._session.get(Project, project_id)
+        if project is None:
+            return []
+        members = (await self._session.execute(
+            select(TeamMember, User)
+            .join(User, User.id == TeamMember.user_id)
+            .where(TeamMember.team_id == project.team_id)
+        )).all()
+        return [
+            {"name": user.username, "github_login": member.github_login, "emails": [member.git_email]}
+            for member, user in members
+        ]
+
     async def get_user_github_token(self, user_id: str | None) -> str | None:
         if user_id is None:
             return None

@@ -167,9 +167,7 @@ def calculate_team_engagement(
         login = (member.get("github_login") or "").lower()
         emails = {e.lower() for e in member.get("emails", [])}
 
-        has_commit = bool(emails & active_commit_emails) or (
-            bool(login) and any(login in email for email in active_commit_emails)
-        )
+        has_commit = bool(emails & active_commit_emails)
         has_pr = login in pr_authors
         has_comment = login in commenters
 
@@ -792,17 +790,22 @@ async def calculate_pull_request_flow(
             or _is_within_sprint(pr.get("merged_at"), sprint_start, sprint_end)
         ]
         semaphore = asyncio.Semaphore(8)
-        async def review_count(pr: dict) -> int:
+        async def details_and_review_count(pr: dict) -> tuple[dict, int]:
             async with semaphore:
-                reviews = await _github_get(client, f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr['number']}/reviews")
+                details, reviews = await asyncio.gather(
+                    _github_get(client, f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr['number']}"),
+                    _github_get(client, f"https://api.github.com/repos/{owner}/{repo}/pulls/{pr['number']}/reviews"),
+                )
+            if details.status_code != 200:
+                raise RuntimeError(f"GitHub PR details API returned HTTP {details.status_code}")
             if reviews.status_code != 200:
                 raise RuntimeError(f"GitHub PR review API returned HTTP {reviews.status_code}")
-            return sum(1 for item in reviews.json() if item.get("submitted_at") and item.get("state") != "PENDING")
-        review_counts = await asyncio.gather(*(review_count(pr) for pr in selected))
+            return details.json(), sum(1 for item in reviews.json() if item.get("submitted_at") and item.get("state") != "PENDING")
+        details = await asyncio.gather(*(details_and_review_count(pr) for pr in selected))
 
     items = []
     cycle_values = []
-    for pr, review_submissions in zip(selected, review_counts):
+    for pr, review_submissions in details:
         created = _parse_iso_dt(pr.get("created_at"))
         merged = _parse_iso_dt(pr.get("merged_at"))
         cycle_hours = max(0.0, (merged-created).total_seconds()/3600) if created and merged else None
