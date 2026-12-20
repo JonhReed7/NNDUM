@@ -23,3 +23,9 @@ class SprintRead(BaseModel):
     start_date: datetime
     end_date: datetime
     status: str
+
+
+class SprintUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    start_date: datetime | None = None
+    end_date: datetime | None = None

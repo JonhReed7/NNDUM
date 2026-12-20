@@ -13,7 +13,7 @@ from app.models.team_member_model import TeamMember
 from app.models.team_model import Team
 from app.models.user_model import User
 from app.schemas.project_schemas import ProjectCreate, ProjectRead, ProjectUpdate
-from app.schemas.sprint_schemas import SprintCreate, SprintRead
+from app.schemas.sprint_schemas import SprintCreate, SprintRead, SprintUpdate
 
 project_router = APIRouter(prefix="/projects", tags=["Projects"])
 
@@ -190,3 +190,48 @@ async def create_project_sprint(
     db.add(sprint)
     await db.flush()
     return sprint
+
+
+@project_router.patch("/{project_id}/sprints/{sprint_id}", response_model=SprintRead)
+async def update_project_sprint(
+    project_id: str,
+    sprint_id: str,
+    payload: SprintUpdate,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = await _get_project_for_user(db, project_id, user)
+    team = await db.get(Team, project.team_id)
+    if team.owner_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can manage sprints")
+    sprint = await db.get(Sprint, sprint_id)
+    if sprint is None or sprint.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sprint not found")
+    changes = payload.model_dump(exclude_unset=True)
+    start = changes.get("start_date") or sprint.start_date
+    end = changes.get("end_date") or sprint.end_date
+    if end <= start:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "end_date must be after start_date")
+    for field, value in changes.items():
+        if value is None:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"{field} cannot be null")
+        setattr(sprint, field, value.strip() if field == "name" else value)
+    await db.flush()
+    return sprint
+
+
+@project_router.delete("/{project_id}/sprints/{sprint_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_project_sprint(
+    project_id: str,
+    sprint_id: str,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    project = await _get_project_for_user(db, project_id, user)
+    team = await db.get(Team, project.team_id)
+    if team.owner_id != user.id:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Only the team owner can manage sprints")
+    sprint = await db.get(Sprint, sprint_id)
+    if sprint is None or sprint.project_id != project_id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Sprint not found")
+    await db.delete(sprint)

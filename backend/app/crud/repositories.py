@@ -115,14 +115,32 @@ async def retry_repository_analysis(
 async def get_analysis_status(
     analysis_id: str,
     db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     analysis = await AnalysisRepository(db).get(analysis_id)
-    if analysis is None:
+    if analysis is None or analysis.user_id != current_user.id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Analysis task not found",
         )
     return analysis
+
+
+@analysis_router.get("/", response_model=list[AnalysisResponse])
+async def list_analyses(
+    project_id: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    if limit < 1 or limit > 100 or offset < 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid pagination")
+    query = select(Analyse).where(Analyse.user_id == current_user.id)
+    if project_id:
+        query = query.where(Analyse.project_id == project_id)
+    query = query.order_by(Analyse.created_at.desc()).offset(offset).limit(limit)
+    return (await db.scalars(query)).all()
 
 
 @analysis_router.post(
