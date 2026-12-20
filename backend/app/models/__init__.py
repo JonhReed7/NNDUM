@@ -13,4 +13,8 @@ __all__ = [
     "Team",
     "TeamMember",
     "User",
+    "RefreshToken",
 ]
+from app.models.refresh_token_model import RefreshToken
+from app.models.notification_model import Notification
+from app.models.password_reset_model import PasswordReset

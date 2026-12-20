@@ -12,6 +12,7 @@ from app.infrastructure.repository_checkout import (
     with_cloned_repository,
 )
 from app.models.analyse_model import AnalysisStatus
+from app.models.notification_model import Notification
 from app.models.sprint_model import Sprint
 from app.repositories.analysis_repository import AnalysisRepository
 from app.schemas.metrics_schemas import RepositoryMetrics
@@ -95,6 +96,12 @@ class RepositoryAnalysisService:
             analysis.error_message = _user_facing_error(exc)
         finally:
             analysis.completed_at = datetime.now(timezone.utc)
+            if analysis.user_id:
+                self._analyses.add_notification(Notification(
+                    user_id=analysis.user_id,
+                    analysis_id=analysis.id,
+                    message="Анализ завершён" if analysis.status == AnalysisStatus.COMPLETED else "Анализ завершился с ошибкой",
+                ))
             await self._analyses.save()
             await self._analyses.commit()
 

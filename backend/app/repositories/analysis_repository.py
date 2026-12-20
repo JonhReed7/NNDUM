@@ -5,11 +5,16 @@ from app.models.analyse_model import Analyse, AnalysisStatus
 from app.models.user_model import User
 from app.models.sprint_model import Sprint
 from app.models.project_model import Project
+from app.models.team_member_model import TeamMember
+from app.models.notification_model import Notification
 
 
 class AnalysisRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+
+    def add_notification(self, notification: Notification) -> None:
+        self._session.add(notification)
 
     async def get(self, analysis_id: str) -> Analyse | None:
         return await self._session.scalar(

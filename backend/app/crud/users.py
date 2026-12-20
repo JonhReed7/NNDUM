@@ -1,10 +1,18 @@
 ﻿from typing import Annotated
 
 import aiohttp
+import asyncio
+import hashlib
+import secrets
+import smtplib
+from datetime import datetime, timedelta, timezone
+from email.message import EmailMessage
+from uuid import uuid4
 import jwt
+from jwt import PyJWKClient
 from fastapi import APIRouter, Body, Depends, HTTPException
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette import status
 
@@ -18,8 +26,11 @@ from app.core.security import (
     verify_password,
 )
 from app.db.session import get_db
+from app.models.password_reset_model import PasswordReset
+from app.models.refresh_token_model import RefreshToken
 from app.models.user_model import User
-from app.schemas.user_schemas import TokenResponse, UserLogin, UserRead, UserRegister
+from app.schemas.user_schemas import TokenResponse, UserLogin, UserRead, UserRegister, RefreshTokenRequest, PasswordResetRequest, PasswordResetConfirm
+from app.services.refresh_tokens import issue_refresh_token, rotate_refresh_token, revoke_refresh_token
 from app.schemas.profile_schemas import ProfileRead, ProfileUpdate
 
 user_router = APIRouter(prefix="/auth", tags=["Auth"])
@@ -104,6 +115,7 @@ async def register_user(payload: UserRegister, db: AsyncSession = Depends(get_db
     access_token = create_access_token(user)
     return TokenResponse(
         access_token=access_token,
+        refresh_token=await issue_refresh_token(db, user.id),
         token_type="bearer",
         user=UserRead.model_validate(user),
     )
@@ -123,6 +135,7 @@ async def login_user(payload: UserLogin, db: AsyncSession = Depends(get_db)):
     access_token = create_access_token(user)
     return TokenResponse(
         access_token=access_token,
+        refresh_token=await issue_refresh_token(db, user.id),
         token_type="bearer",
         user=UserRead.model_validate(user),
     )
@@ -163,11 +176,20 @@ async def handle_google_oauth_code(
                     detail=res.get("error_description", "Failed to exchange Google OAuth code"),
                 )
 
-    user_data = jwt.decode(
-        id_token,
-        algorithms=["RS256"],
-        options={"verify_signature": False},
-    )
+    try:
+        signing_key = await asyncio.to_thread(
+            PyJWKClient("https://www.googleapis.com/oauth2/v3/certs").get_signing_key_from_jwt,
+            id_token,
+        )
+        user_data = jwt.decode(
+            id_token, signing_key.key, algorithms=["RS256"],
+            audience=settings.GOOGLE_CLIENT_ID,
+            issuer=["https://accounts.google.com", "accounts.google.com"],
+        )
+    except jwt.PyJWTError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid Google identity token")
+    if not user_data.get("email_verified"):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Google email is not verified")
     email = (user_data.get("email") or "").lower()
     if not email:
         raise HTTPException(
@@ -200,6 +222,7 @@ async def handle_google_oauth_code(
     jwt_token = create_access_token(user)
     return TokenResponse(
         access_token=jwt_token,
+        refresh_token=await issue_refresh_token(db, user.id),
         token_type="bearer",
         user=UserRead.model_validate(user),
     )
@@ -268,8 +291,6 @@ async def handle_github_oauth_code(
     user = None
     if email:
         user = await db.scalar(select(User).where(User.email == email))
-    if user is None and login:
-        user = await db.scalar(select(User).where(User.username == login))
 
     if user is None:
         user = User(
@@ -298,6 +319,77 @@ async def handle_github_oauth_code(
     jwt_token = create_access_token(user)
     return TokenResponse(
         access_token=jwt_token,
+        refresh_token=await issue_refresh_token(db, user.id),
         token_type="bearer",
         user=UserRead.model_validate(user),
     )
+
+
+@user_router.post("/refresh", response_model=TokenResponse)
+async def refresh_session(payload: RefreshTokenRequest, db: AsyncSession = Depends(get_db)):
+    rotated = await rotate_refresh_token(db, payload.refresh_token)
+    if rotated is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token")
+    user, refresh_token = rotated
+    return TokenResponse(
+        access_token=create_access_token(user), refresh_token=refresh_token,
+        user=UserRead.model_validate(user),
+    )
+
+
+@user_router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+async def logout_session(
+    payload: RefreshTokenRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    await revoke_refresh_token(db, payload.refresh_token, user.id)
+
+
+def _send_reset_email(recipient: str, token: str) -> None:
+    message = EmailMessage()
+    message["Subject"] = "Восстановление пароля DevPulse"
+    message["From"] = settings.SMTP_FROM
+    message["To"] = recipient
+    message.set_content(f"Для смены пароля откройте {settings.PASSWORD_RESET_URL}?token={token}\nСсылка действует 30 минут.")
+    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as smtp:
+        smtp.starttls()
+        if settings.SMTP_USERNAME:
+            smtp.login(settings.SMTP_USERNAME, settings.SMTP_PASSWORD or "")
+        smtp.send_message(message)
+
+
+@user_router.post("/password-reset/request", status_code=status.HTTP_202_ACCEPTED)
+async def request_password_reset(payload: PasswordResetRequest, db: AsyncSession = Depends(get_db)):
+    if not settings.SMTP_HOST or not settings.SMTP_FROM or not settings.PASSWORD_RESET_URL:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Password recovery is not configured")
+    user = await db.scalar(select(User).where(User.email == str(payload.email).lower()))
+    if user and user.hashed_password:
+        raw = secrets.token_urlsafe(48)
+        record = PasswordReset(
+            id=str(uuid4()), user_id=user.id, token_hash=hashlib.sha256(raw.encode()).hexdigest(),
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+        )
+        db.add(record)
+        await db.flush()
+        try:
+            await asyncio.to_thread(_send_reset_email, user.email, raw)
+        except (OSError, smtplib.SMTPException):
+            await db.delete(record)
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Mail service is unavailable")
+    return {"message": "Если аккаунт существует, письмо отправлено"}
+
+
+@user_router.post("/password-reset/confirm", status_code=status.HTTP_204_NO_CONTENT)
+async def confirm_password_reset(payload: PasswordResetConfirm, db: AsyncSession = Depends(get_db)):
+    digest = hashlib.sha256(payload.token.encode()).hexdigest()
+    record = await db.scalar(select(PasswordReset).where(PasswordReset.token_hash == digest).with_for_update())
+    now = datetime.now(timezone.utc)
+    if record is None or record.used_at is not None or record.expires_at <= now:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired reset token")
+    user = await db.get(User, record.user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid reset token")
+    user.hashed_password = hash_password(payload.new_password)
+    record.used_at = now
+    await db.execute(update(RefreshToken).where(RefreshToken.user_id == user.id).values(revoked_at=now))
